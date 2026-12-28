@@ -59,8 +59,6 @@ interface ControlSidebarProps {
   onDownloadStl: () => void;
 }
 
-const CONTOUR_INTERVALS = [25, 50, 100, 200];
-
 const WOOD_SWATCHES: Array<{ id: WoodSpeciesId; label: string; color: string }> = [
   { id: 'walnut', label: 'Walnut', color: '#5b3c28' },
   { id: 'maple', label: 'Maple', color: '#d9be98' },
@@ -549,67 +547,6 @@ export function ControlSidebar({
                       step={0.2}
                       value={settings.waterDropMm}
                       onChange={(e) => onSettingsChange({ waterDropMm: Number(e.target.value) })}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Raised Contour Lines */}
-              <div className="toggle-row">
-                <div className="toggle-label-group">
-                  <span className="field-label">Raised Contour Lines</span>
-                  <span className="field-hint">Topographic lines carved along slopes</span>
-                </div>
-                <button
-                  type="button"
-                  id="toggle-contour-lines"
-                  role="switch"
-                  aria-checked={settings.contourLines}
-                  className={`toggle-switch ${settings.contourLines ? 'on' : ''}`}
-                  onClick={() => onSettingsChange({ contourLines: !settings.contourLines })}
-                >
-                  <span className="toggle-knob" />
-                </button>
-              </div>
-
-              {settings.contourLines && (
-                <div className="sub-controls">
-                  <div className="field-row">
-                    <div className="field-label-row">
-                      <span className="field-label">Contour Interval</span>
-                      <span className="field-value">{settings.contourIntervalM} m</span>
-                    </div>
-                    <div className="chip-row">
-                      {CONTOUR_INTERVALS.map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          className={`chip-btn ${settings.contourIntervalM === m ? 'active' : ''}`}
-                          onClick={() => onSettingsChange({ contourIntervalM: m })}
-                        >
-                          {m} m
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="field-row">
-                    <div className="field-label-row">
-                      <label htmlFor="slider-contour-height" className="field-label">
-                        Line Height
-                      </label>
-                      <span className="field-value">{settings.contourHeightMm.toFixed(1)} mm</span>
-                    </div>
-                    <input
-                      id="slider-contour-height"
-                      type="range"
-                      className="studio-slider"
-                      min={0.2}
-                      max={1.5}
-                      step={0.1}
-                      value={settings.contourHeightMm}
-                      onChange={(e) =>
-                        onSettingsChange({ contourHeightMm: Number(e.target.value) })
-                      }
                     />
                   </div>
                 </div>

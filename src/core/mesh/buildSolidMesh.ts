@@ -416,12 +416,8 @@ function buildPreviewGeometry(
           b = Math.min(1, b * (1 - mix) + b * mult * mix);
         }
       } else if (isNeutral) {
-        const tIdx = gpxTrackIdx[i];
-        const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
-        const mix = gpxStyle === 'v-groove' ? Math.min(0.85, gm * 0.95) : Math.min(0.9, gm * 1.0);
-        r = r * (1 - mix) + tr * mix;
-        g = g * (1 - mix) + tg * mix;
-        b = b * (1 - mix) + tb * mix;
+        // Keep the GPX ridge/groove the exact same neutral material as the terrain
+        // so lighting and geometry alone show the true physical relief
       } else {
         const tIdx = gpxTrackIdx[i];
         const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
