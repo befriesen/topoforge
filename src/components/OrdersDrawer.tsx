@@ -1,5 +1,15 @@
 import { useRef, useState } from 'react';
-import { Download, FileText, FolderOpen, Package, Trash2, Upload, X } from 'lucide-react';
+import {
+  Download,
+  FileText,
+  FolderOpen,
+  Package,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { downloadJobSheet, parseOrderConfigText } from '../core/orders/orderConfig';
 import type { CustomerOrder, OrderStatus } from '../core/types';
@@ -8,7 +18,9 @@ interface OrdersDrawerProps {
   open: boolean;
   orders: CustomerOrder[];
   activeOrderId: string | null;
+  loading?: boolean;
   onClose: () => void;
+  onRefresh?: () => void;
   onImportOrder: (order: CustomerOrder) => void;
   onLoadOrder: (order: CustomerOrder) => void;
   onDownloadOrderStl: (order: CustomerOrder) => void;
@@ -17,9 +29,13 @@ interface OrdersDrawerProps {
 }
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
+  design_saved: 'Design Saved (Etsy)',
+  pending_payment: 'Pending Payment',
+  paid: 'Paid',
   new: 'New',
   reviewed: 'Reviewed',
   milling: 'Milling',
+  shipped: 'Shipped',
   completed: 'Completed',
 };
 
@@ -27,7 +43,9 @@ export function OrdersDrawer({
   open,
   orders,
   activeOrderId,
+  loading = false,
   onClose,
+  onRefresh,
   onImportOrder,
   onLoadOrder,
   onDownloadOrderStl,
@@ -37,6 +55,8 @@ export function OrdersDrawer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'etsy' | 'direct'>('all');
 
   if (!open) return null;
 
@@ -53,8 +73,21 @@ export function OrdersDrawer({
     }
   };
 
+  const filteredOrders = orders.filter((o) => {
+    if (channelFilter !== 'all' && (o.channel || 'etsy') !== channelFilter) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    return (
+      o.id.toLowerCase().includes(q) ||
+      o.customerName.toLowerCase().includes(q) ||
+      o.customerEmail.toLowerCase().includes(q) ||
+      o.locationLabel.toLowerCase().includes(q) ||
+      (o.engravingText || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="drawer-backdrop" role="dialog" aria-modal="true" aria-label="Shop Orders Queue">
+    <div className="drawer-backdrop" role="dialog" aria-modal="true" aria-label="Workshop Orders Queue">
       <div className="drawer-panel">
         <div className="drawer-header">
           <div>
@@ -63,16 +96,71 @@ export function OrdersDrawer({
               <span>Workshop Orders ({orders.length})</span>
             </h2>
             <p className="modal-subtitle">
-              Import a customer's .topoforge.json config to restore their exact map &amp; GPX and export production STLs.
+              Look up any Etsy Design Code (TF-…) or Direct Order (ORD-…) to load and export its 400×400 STL.
             </p>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close orders">
-            <X size={18} />
-          </button>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {onRefresh && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onRefresh}
+                title="Refresh orders from database"
+              >
+                <RefreshCw size={15} className={loading ? 'spin' : ''} />
+              </button>
+            )}
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close orders">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="drawer-body">
-          {/* Import Customer Config Dropzone */}
+          {/* Search & Channel Filter */}
+          <div className="field-row">
+            <div className="search-input-wrap" style={{ height: 34 }}>
+              <Search size={14} className="search-icon" />
+              <input
+                id="admin-order-search"
+                type="text"
+                className="search-input"
+                placeholder="Search code (TF-… / ORD-…), name, or peak…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <div className="chip-row" style={{ marginTop: 4 }}>
+              {(
+                [
+                  ['all', `All (${orders.length})`],
+                  ['etsy', `Etsy (${orders.filter((o) => (o.channel || 'etsy') === 'etsy').length})`],
+                  ['direct', `Direct (${orders.filter((o) => o.channel === 'direct').length})`],
+                ] as const
+              ).map(([ch, label]) => (
+                <button
+                  key={ch}
+                  type="button"
+                  className={`chip-btn ${channelFilter === ch ? 'active' : ''}`}
+                  style={{ flex: 1, textAlign: 'center', padding: '4px 6px' }}
+                  onClick={() => setChannelFilter(ch)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Optional .topoforge.json Dropzone */}
           <input
             ref={fileInputRef}
             id="import-order-config-input"
@@ -90,6 +178,7 @@ export function OrdersDrawer({
 
           <div
             className={`gpx-dropzone ${dragging ? 'dragging' : ''}`}
+            style={{ padding: '10px 10px' }}
             role="button"
             tabIndex={0}
             onClick={() => fileInputRef.current?.click()}
@@ -107,24 +196,24 @@ export function OrdersDrawer({
               if (e.dataTransfer.files.length > 0) handleFiles(e.dataTransfer.files);
             }}
           >
-            <Upload size={17} style={{ color: 'var(--accent-primary)' }} />
-            <p className="gpx-dropzone-title">Drop customer .topoforge.json config here</p>
-            <p className="gpx-dropzone-sub">Restores exact bounds, settings, wood, frame &amp; GPX tracks</p>
+            <Upload size={14} style={{ color: 'var(--accent-primary)', verticalAlign: -2, marginRight: 6 }} />
+            <span style={{ fontSize: 12, fontWeight: 600 }}>Import .topoforge.json config file</span>
           </div>
 
           {importError && <div className="error-banner">{importError}</div>}
 
-          {orders.length === 0 ? (
+          {filteredOrders.length === 0 ? (
             <div className="empty-orders">
               <Package size={28} style={{ color: 'var(--text-muted)' }} />
-              <p style={{ fontWeight: 600, margin: '8px 0 4px' }}>No orders loaded yet</p>
+              <p style={{ fontWeight: 600, margin: '8px 0 4px' }}>No matching orders</p>
               <p className="field-hint">
-                Drop a customer's .topoforge.json file above to inspect and export its production STL.
+                Etsy Design Codes and Direct Stripe orders appear here automatically.
               </p>
             </div>
           ) : (
-            orders.map((order) => {
+            filteredOrders.map((order) => {
               const isLoaded = activeOrderId === order.id;
+              const isDirect = order.channel === 'direct';
               const dateStr = new Date(order.createdAt).toLocaleString(undefined, {
                 month: 'short',
                 day: 'numeric',
@@ -138,7 +227,10 @@ export function OrdersDrawer({
                   className={`order-queue-card ${isLoaded ? 'active' : ''}`}
                 >
                   <div className="order-queue-top">
-                    <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className={`channel-badge ${isDirect ? 'direct' : 'etsy'}`}>
+                        {isDirect ? 'DIRECT' : 'ETSY'}
+                      </span>
                       <span className="order-queue-id">{order.id}</span>
                       <span className="order-queue-date">{dateStr}</span>
                     </div>
@@ -175,13 +267,16 @@ export function OrdersDrawer({
                       />
                     )}
                     <div className="order-queue-info">
-                      <div className="order-queue-customer">
-                        {order.customerName} · <span>{order.customerEmail}</span>
-                      </div>
+                      {(order.customerName || order.customerEmail) && (
+                        <div className="order-queue-customer">
+                          {order.customerName || 'Customer'}
+                          {order.customerEmail ? <span> · {order.customerEmail}</span> : null}
+                        </div>
+                      )}
                       <div className="order-queue-location">{order.locationLabel}</div>
                       <div className="order-queue-specs">
-                        {WOOD_PALETTES[order.woodSpecies].label} · {order.settings.outputSizeMm}×
-                        {order.settings.outputSizeMm}mm ·{' '}
+                        {WOOD_PALETTES[order.woodSpecies]?.label || order.woodSpecies} ·{' '}
+                        {order.settings.outputSizeMm}×{order.settings.outputSizeMm}mm ·{' '}
                         {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
                         {order.tracks.length > 0
                           ? `${order.tracks.length} GPX (${
@@ -192,6 +287,20 @@ export function OrdersDrawer({
                       {order.engravingText && (
                         <div className="order-queue-note">
                           <strong>Engraving:</strong> {order.engravingText}
+                        </div>
+                      )}
+                      {order.shippingAddress?.city && (
+                        <div className="order-queue-note">
+                          <strong>Ship to:</strong>{' '}
+                          {[
+                            order.shippingAddress.line1,
+                            order.shippingAddress.city,
+                            order.shippingAddress.state,
+                            order.shippingAddress.postal_code,
+                            order.shippingAddress.country,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
                         </div>
                       )}
                       {order.notes && (

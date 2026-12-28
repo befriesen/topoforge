@@ -3,6 +3,7 @@ import {
   Box,
   Check,
   Columns2,
+  CreditCard,
   Download,
   Image as ImageIcon,
   Link2,
@@ -14,10 +15,12 @@ import {
   Package,
   Search,
   Send,
+  Tag,
   X,
 } from 'lucide-react';
 import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
-import type { AppMode, FamousPlace, GeoBounds, MeshStats, ViewMode } from '../core/types';
+import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import type { AppMode, FamousPlace, GeoBounds, MeshStats, StoreConfig, ViewMode } from '../core/types';
 
 interface NominatimResult {
   place_id: number;
@@ -31,6 +34,7 @@ interface HeaderBarProps {
   appMode: AppMode;
   viewMode: ViewMode;
   stats: MeshStats | null;
+  storeConfig: StoreConfig | null;
   lockSquare: boolean;
   canAct: boolean;
   orderCount: number;
@@ -48,6 +52,7 @@ export function HeaderBar({
   appMode,
   viewMode,
   stats,
+  storeConfig,
   lockSquare,
   canAct,
   orderCount,
@@ -332,8 +337,27 @@ export function HeaderBar({
             disabled={!canAct}
             onClick={onOpenOrderModal}
           >
-            <Send size={14} />
-            <span>Submit Order</span>
+            {IS_ETSY_SITE ? (
+              <>
+                <Tag size={14} />
+                <span>Get Etsy Code</span>
+              </>
+            ) : IS_DIRECT_SITE ? (
+              <>
+                <CreditCard size={14} />
+                <span>Order &amp; Pay</span>
+                {storeConfig && (
+                  <span className="btn-size-badge">
+                    ${Math.round(storeConfig.fixedPriceCents / 100)} {storeConfig.currency}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <Send size={14} />
+                <span>Submit Order</span>
+              </>
+            )}
           </button>
         ) : (
           <>

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Lock, X } from 'lucide-react';
+import { adminLogin } from '../core/api/client';
+import { IS_ADMIN_SITE } from '../core/siteMode';
 
-// SHA-256 of default shop passcode ("topoforge-cnc"). Override at build time via VITE_SHOP_PASSCODE_HASH.
-const SHOP_PASSCODE_HASH =
+// Fallback SHA-256 of default passcode ("topoforge-cnc") used ONLY on static GitHub Pages builds
+const STATIC_PASSCODE_HASH =
   (import.meta.env.VITE_SHOP_PASSCODE_HASH as string | undefined) ||
   'd5b1c92c40abcbc1bdc2967b848cc24370608dcafba163aa51c8b02b43971b57';
 
@@ -16,11 +18,17 @@ async function sha256Hex(text: string): Promise<string> {
 
 interface ShopAuthModalProps {
   open: boolean;
+  allowCancel?: boolean;
   onUnlocked: () => void;
   onCancel: () => void;
 }
 
-export function ShopAuthModal({ open, onUnlocked, onCancel }: ShopAuthModalProps) {
+export function ShopAuthModal({
+  open,
+  allowCancel = true,
+  onUnlocked,
+  onCancel,
+}: ShopAuthModalProps) {
   const [passcode, setPasscode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -32,14 +40,22 @@ export function ShopAuthModal({ open, onUnlocked, onCancel }: ShopAuthModalProps
     setChecking(true);
     setError(null);
     try {
-      const hash = await sha256Hex(passcode.trim());
-      if (hash === SHOP_PASSCODE_HASH) {
-        sessionStorage.setItem('topoforge_shop_unlocked', '1');
+      if (IS_ADMIN_SITE) {
+        await adminLogin(passcode.trim());
         setPasscode('');
         onUnlocked();
       } else {
-        setError('Incorrect shop passcode.');
+        const hash = await sha256Hex(passcode.trim());
+        if (hash === STATIC_PASSCODE_HASH) {
+          sessionStorage.setItem('topoforge_shop_unlocked', '1');
+          setPasscode('');
+          onUnlocked();
+        } else {
+          setError('Incorrect shop passcode.');
+        }
       }
+    } catch (err) {
+      setError((err as Error).message || 'Authentication failed.');
     } finally {
       setChecking(false);
     }
@@ -50,29 +66,35 @@ export function ShopAuthModal({ open, onUnlocked, onCancel }: ShopAuthModalProps
       <div className="modal-card" style={{ maxWidth: 400 }}>
         <div className="modal-header">
           <div>
-            <h2 id="shop-auth-title" className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2
+              id="shop-auth-title"
+              className="modal-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
               <Lock size={16} style={{ color: 'var(--accent-primary)' }} />
-              <span>Workshop Access</span>
+              <span>Workshop Admin Login</span>
             </h2>
             <p className="modal-subtitle">
-              Enter your shop passcode to import customer configs and export CNC STL files.
+              Sign in to view Etsy Design Codes &amp; Direct orders and export production 400×400 STL files.
             </p>
           </div>
-          <button type="button" className="icon-btn" onClick={onCancel} aria-label="Close">
-            <X size={18} />
-          </button>
+          {allowCancel && (
+            <button type="button" className="icon-btn" onClick={onCancel} aria-label="Close">
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="modal-body">
           <div className="field-row">
             <label htmlFor="shop-passcode-input" className="field-label">
-              Shop Passcode
+              Admin Password
             </label>
             <input
               id="shop-passcode-input"
               type="password"
               className="text-input"
-              placeholder="Enter workshop passcode"
+              placeholder="Enter workshop admin password"
               autoFocus
               value={passcode}
               onChange={(e) => setPasscode(e.target.value)}
@@ -83,11 +105,13 @@ export function ShopAuthModal({ open, onUnlocked, onCancel }: ShopAuthModalProps
           {error && <div className="error-banner">{error}</div>}
 
           <div className="modal-footer">
-            <button type="button" className="secondary-btn" onClick={onCancel}>
-              Return to Storefront
-            </button>
+            {allowCancel && (
+              <button type="button" className="secondary-btn" onClick={onCancel}>
+                Return to Storefront
+              </button>
+            )}
             <button type="submit" id="unlock-shop-btn" className="primary-btn" disabled={checking}>
-              Unlock Shop
+              {checking ? 'Signing in…' : 'Sign In'}
             </button>
           </div>
         </form>

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  CreditCard,
   Crosshair,
   Download,
   Eye,
@@ -16,12 +17,14 @@ import {
   Send,
   SlidersHorizontal,
   Square,
+  Tag,
   Trash2,
   TreePine,
   Upload,
 } from 'lucide-react';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
+import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
 import type {
   AppMode,
   ElevationSourcePreference,
@@ -758,8 +761,22 @@ export function ControlSidebar({
             disabled={!canAct}
             onClick={onOpenOrderModal}
           >
-            <Send size={14} />
-            <span>Submit Custom Order</span>
+            {IS_ETSY_SITE ? (
+              <>
+                <Tag size={14} />
+                <span>Save Design for Etsy</span>
+              </>
+            ) : IS_DIRECT_SITE ? (
+              <>
+                <CreditCard size={14} />
+                <span>Order &amp; Pay</span>
+              </>
+            ) : (
+              <>
+                <Send size={14} />
+                <span>Submit Custom Order</span>
+              </>
+            )}
           </button>
         ) : (
           <button

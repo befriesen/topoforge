@@ -1,0 +1,39 @@
+services:
+  topoforge:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - topoforge_data:/app/data
+      - topoforge_etsy:/app/dist-etsy
+      - topoforge_direct:/app/dist-direct
+      - topoforge_admin:/app/dist-admin
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - topoforge_etsy:/srv/dist-etsy:ro
+      - topoforge_direct:/srv/dist-direct:ro
+      - topoforge_admin:/srv/dist-admin:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - topoforge
+
+volumes:
+  topoforge_data:
+  topoforge_etsy:
+  topoforge_direct:
+  topoforge_admin:
+  caddy_data:
+  caddy_config:

@@ -136,23 +136,46 @@ export interface FamousPlace {
   bounds: GeoBounds;
 }
 
-export type OrderStatus = 'new' | 'reviewed' | 'milling' | 'completed';
+export type OrderChannel = 'etsy' | 'direct';
+
+export type OrderStatus =
+  | 'design_saved'
+  | 'pending_payment'
+  | 'paid'
+  | 'new'
+  | 'reviewed'
+  | 'milling'
+  | 'shipped'
+  | 'completed';
 
 export interface CustomerOrder {
   id: string;
+  channel?: OrderChannel;
   createdAt: string;
+  updatedAt?: string;
   status: OrderStatus;
   customerName: string;
   customerEmail: string;
   customerPhone?: string;
+  shippingAddress?: Record<string, string | null> | null;
   engravingText?: string;
   notes?: string;
   woodSpecies: WoodSpeciesId;
   locationLabel: string;
   bounds: GeoBounds;
   settings: ModelSettings;
-  /** Full GPX track data so Shop Mode can regenerate the exact production STL on demand */
+  /** Full GPX track data so Admin Mode can regenerate the exact production STL on demand */
   tracks: GpxTrack[];
   /** Captured 3D WebGL preview snapshot data URL */
   previewDataUrl?: string;
+  stripeSessionId?: string;
+  amountCents?: number;
+  currency?: string;
+}
+
+export interface StoreConfig {
+  fixedPriceCents: number;
+  currency: string;
+  shippingNote: string;
+  stripeLive: boolean;
 }

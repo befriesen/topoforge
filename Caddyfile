@@ -1,0 +1,57 @@
+# Automatic HTTPS for all 3 strictly isolated subdomains via Caddy
+# Set ETSY_DOMAIN, DIRECT_DOMAIN, and ADMIN_DOMAIN in your .env file.
+
+# 1. ETSY DESIGN COMPANION (zero pricing, zero checkout, zero admin APIs)
+{$ETSY_DOMAIN} {
+	encode gzip zstd
+
+	@allowed_api path /api/designs /api/health
+	handle @allowed_api {
+		reverse_proxy topoforge:3000
+	}
+
+	handle /api/* {
+		respond "Not found" 404
+	}
+
+	handle {
+		root * /srv/dist-etsy
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 2. DIRECT STOREFRONT (Stripe Checkout, zero admin APIs, zero STL code)
+{$DIRECT_DOMAIN} {
+	encode gzip zstd
+
+	@allowed_api path /api/store-config /api/checkout /api/webhooks/stripe /api/orders/* /api/health
+	handle @allowed_api {
+		reverse_proxy topoforge:3000
+	}
+
+	handle /api/* {
+		respond "Not found" 404
+	}
+
+	handle {
+		root * /srv/dist-direct
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 3. PRIVATE WORKSHOP ADMIN (Authenticated Orders Queue + 400x400 STL Export)
+{$ADMIN_DOMAIN} {
+	encode gzip zstd
+
+	handle /api/* {
+		reverse_proxy topoforge:3000
+	}
+
+	handle {
+		root * /srv/dist-admin
+		try_files {path} /index.html
+		file_server
+	}
+}

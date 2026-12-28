@@ -1,0 +1,423 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import Stripe from 'stripe';
+import {
+  clearAdminSessionCookie,
+  isAdminAuthenticated,
+  requireAdmin,
+  setAdminSessionCookie,
+  verifyAdminPassword,
+} from './auth.ts';
+import {
+  deleteOrder,
+  generateShortCode,
+  getOrderById,
+  insertOrder,
+  listOrders,
+  type BackendOrderStatus,
+  type StoredOrderRecord,
+  updateOrder,
+} from './db.ts';
+
+const PORT = Number(process.env.PORT || 3000);
+const FIXED_PRICE_CENTS = Number(process.env.FIXED_PRICE_CENTS || 14500);
+const CURRENCY = (process.env.CURRENCY || 'CAD').toUpperCase();
+const SHIPPING_NOTE =
+  process.env.SHIPPING_NOTE || 'Hand-carved in Canada · Ships in 5–7 business days';
+
+const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+const stripe = stripeKey ? new Stripe(stripeKey) : null;
+const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+
+const app = express();
+app.set('trust proxy', 1);
+
+// Simple in-memory IP rate limiter for public write endpoints
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function rateLimit(maxPerMinute: number) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const bucket = rateBuckets.get(ip);
+    if (!bucket || bucket.resetAt < now) {
+      rateBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+      next();
+      return;
+    }
+    bucket.count++;
+    if (bucket.count > maxPerMinute) {
+      res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+      return;
+    }
+    next();
+  };
+}
+
+// 1. Stripe Webhook MUST receive raw Buffer body before express.json()
+app.post(
+  '/api/webhooks/stripe',
+  express.raw({ type: 'application/json' }),
+  (req, res) => {
+    if (!stripe || !stripeWebhookSecret) {
+      res.status(400).send('Stripe webhook is not configured.');
+      return;
+    }
+    const sig = req.headers['stripe-signature'];
+    if (typeof sig !== 'string') {
+      res.status(400).send('Missing stripe-signature header');
+      return;
+    }
+
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body as Buffer, sig, stripeWebhookSecret);
+    } catch (err) {
+      res.status(400).send(`Webhook signature verification failed: ${(err as Error).message}`);
+      return;
+    }
+
+    if (event.type === 'checkout.session.completed') {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const orderId = session.metadata?.orderId;
+      if (orderId) {
+        const details = session.customer_details;
+        const addr = details?.address;
+        updateOrder(orderId, {
+          status: 'paid',
+          stripeSessionId: session.id,
+          customerEmail: details?.email || undefined,
+          customerName: details?.name || undefined,
+          shippingAddress: addr
+            ? {
+                line1: addr.line1,
+                line2: addr.line2,
+                city: addr.city,
+                state: addr.state,
+                postal_code: addr.postal_code,
+                country: addr.country,
+              }
+            : undefined,
+        });
+      }
+    }
+
+    res.json({ received: true });
+  }
+);
+
+// JSON body parser for all other API routes (allow up to 8MB for multi-GPX + preview snapshot)
+app.use(express.json({ limit: '8mb' }));
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    stripeConfigured: Boolean(stripe),
+    currency: CURRENCY,
+  });
+});
+
+// ==================== ETSY DESIGN CODE ENDPOINT (NO PAYMENT / NO PRICING) ====================
+app.post('/api/designs', rateLimit(20), (req, res) => {
+  const body = req.body as Partial<StoredOrderRecord> & { honeypot?: string };
+  if (body.honeypot && String(body.honeypot).trim() !== '') {
+    // Silently pretend success for bots
+    res.json({ id: 'TF-0000', createdAt: new Date().toISOString() });
+    return;
+  }
+
+  if (!body.bounds || !body.settings || !body.woodSpecies) {
+    res.status(400).json({ error: 'Missing required map bounds, settings, or wood species.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const id = generateShortCode('TF');
+
+  const record: StoredOrderRecord = {
+    id,
+    channel: 'etsy',
+    status: 'design_saved',
+    createdAt: now,
+    updatedAt: now,
+    customerName: (body.customerName || '').slice(0, 120),
+    customerEmail: (body.customerEmail || '').slice(0, 160),
+    engravingText: body.engravingText ? String(body.engravingText).slice(0, 140) : undefined,
+    notes: body.notes ? String(body.notes).slice(0, 1000) : undefined,
+    woodSpecies: String(body.woodSpecies),
+    locationLabel: String(body.locationLabel || 'Custom Map').slice(0, 140),
+    bounds: body.bounds,
+    settings: body.settings,
+    tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    previewDataUrl:
+      typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
+        ? body.previewDataUrl.slice(0, 600_000)
+        : undefined,
+  };
+
+  insertOrder(record);
+  res.status(201).json({ id: record.id, createdAt: record.createdAt });
+});
+
+// ==================== DIRECT STOREFRONT & STRIPE CHECKOUT ENDPOINTS ====================
+app.get('/api/store-config', (_req, res) => {
+  res.json({
+    fixedPriceCents: FIXED_PRICE_CENTS,
+    currency: CURRENCY,
+    shippingNote: SHIPPING_NOTE,
+    stripeLive: Boolean(stripe),
+  });
+});
+
+app.post('/api/checkout', rateLimit(15), async (req, res) => {
+  const body = req.body as Partial<StoredOrderRecord> & { honeypot?: string; returnOrigin?: string };
+  if (body.honeypot && String(body.honeypot).trim() !== '') {
+    res.json({ orderId: 'ORD-0000', demoMode: true });
+    return;
+  }
+
+  if (!body.bounds || !body.settings || !body.woodSpecies) {
+    res.status(400).json({ error: 'Missing required map configuration.' });
+    return;
+  }
+  if (!body.customerName?.trim() || !body.customerEmail?.includes('@')) {
+    res.status(400).json({ error: 'Please enter a valid name and email address.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const orderId = generateShortCode('ORD');
+  const record: StoredOrderRecord = {
+    id: orderId,
+    channel: 'direct',
+    status: stripe ? 'pending_payment' : 'paid',
+    createdAt: now,
+    updatedAt: now,
+    customerName: body.customerName.trim().slice(0, 120),
+    customerEmail: body.customerEmail.trim().slice(0, 160),
+    customerPhone: body.customerPhone ? String(body.customerPhone).slice(0, 40) : undefined,
+    engravingText: body.engravingText ? String(body.engravingText).slice(0, 140) : undefined,
+    notes: body.notes ? String(body.notes).slice(0, 1000) : undefined,
+    woodSpecies: String(body.woodSpecies),
+    locationLabel: String(body.locationLabel || 'Custom Map').slice(0, 140),
+    bounds: body.bounds,
+    settings: body.settings,
+    tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    previewDataUrl:
+      typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
+        ? body.previewDataUrl.slice(0, 600_000)
+        : undefined,
+    amountCents: FIXED_PRICE_CENTS,
+    currency: CURRENCY,
+  };
+
+  insertOrder(record);
+
+  // If Stripe Secret Key is configured, create a real Stripe Checkout Session
+  if (stripe) {
+    try {
+      const origin =
+        process.env.DIRECT_PUBLIC_URL ||
+        (body.returnOrigin && body.returnOrigin.startsWith('http')
+          ? body.returnOrigin
+          : `${req.protocol}://${req.get('host')}`);
+
+      const framed = Boolean((body.settings as { shadowboxFrame?: boolean }).shadowboxFrame);
+      const description = `${record.locationLabel} · 135×135mm ${record.woodSpecies} · ${
+        framed ? 'Black Shadowbox Frame' : 'Unframed'
+      }`;
+
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        customer_email: record.customerEmail,
+        shipping_address_collection: {
+          allowed_countries: ['CA', 'US'],
+        },
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: CURRENCY.toLowerCase(),
+              unit_amount: FIXED_PRICE_CENTS,
+              product_data: {
+                name: 'Custom Carved 3D Wood Terrain Map (135×135 mm)',
+                description,
+              },
+            },
+          },
+        ],
+        metadata: {
+          orderId,
+          woodSpecies: record.woodSpecies,
+          locationLabel: record.locationLabel,
+        },
+        success_url: `${origin}/?order=${encodeURIComponent(orderId)}&paid=1`,
+        cancel_url: `${origin}/?order=${encodeURIComponent(orderId)}&canceled=1`,
+      });
+
+      updateOrder(orderId, { stripeSessionId: session.id });
+      res.status(201).json({ orderId, checkoutUrl: session.url, stripeLive: true });
+      return;
+    } catch (err) {
+      res.status(502).json({ error: `Stripe checkout error: ${(err as Error).message}` });
+      return;
+    }
+  }
+
+  // Test/Demo fallback when STRIPE_SECRET_KEY is not yet set in .env
+  res.status(201).json({ orderId, checkoutUrl: null, stripeLive: false });
+});
+
+// Safe public order confirmation status (returns non-PII summary only)
+app.get('/api/orders/:id/status', (req, res) => {
+  const order = getOrderById(req.params.id);
+  if (!order) {
+    res.status(404).json({ error: 'Order not found' });
+    return;
+  }
+  res.json({
+    id: order.id,
+    channel: order.channel,
+    status: order.status,
+    locationLabel: order.locationLabel,
+    woodSpecies: order.woodSpecies,
+    shadowboxFrame: Boolean((order.settings as { shadowboxFrame?: boolean }).shadowboxFrame),
+    createdAt: order.createdAt,
+  });
+});
+
+// ==================== PRIVATE AUTHENTICATED ADMIN API ====================
+app.get('/api/admin/me', (req, res) => {
+  res.json({ authenticated: isAdminAuthenticated(req) });
+});
+
+app.post('/api/admin/login', rateLimit(10), (req, res) => {
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!verifyAdminPassword(password)) {
+    res.status(401).json({ error: 'Invalid admin password.' });
+    return;
+  }
+  setAdminSessionCookie(res);
+  res.json({ authenticated: true });
+});
+
+app.post('/api/admin/logout', (_req, res) => {
+  clearAdminSessionCookie(res);
+  res.json({ authenticated: false });
+});
+
+app.get('/api/admin/orders', requireAdmin, (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const channel = typeof req.query.channel === 'string' ? req.query.channel : undefined;
+  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+  res.json({ orders: listOrders({ q, channel, status }) });
+});
+
+app.get('/api/admin/orders/:id', requireAdmin, (req, res) => {
+  const order = getOrderById(String(req.params.id));
+  if (!order) {
+    res.status(404).json({ error: 'Order not found' });
+    return;
+  }
+  res.json({ order });
+});
+
+app.patch('/api/admin/orders/:id', requireAdmin, (req, res) => {
+  const status = req.body?.status as BackendOrderStatus | undefined;
+  const notes = typeof req.body?.notes === 'string' ? req.body.notes : undefined;
+  const updated = updateOrder(String(req.params.id), { status, notes });
+  if (!updated) {
+    res.status(404).json({ error: 'Order not found' });
+    return;
+  }
+  res.json({ order: updated });
+});
+
+app.delete('/api/admin/orders/:id', requireAdmin, (req, res) => {
+  const deleted = deleteOrder(String(req.params.id));
+  if (!deleted) {
+    res.status(404).json({ error: 'Order not found' });
+    return;
+  }
+  res.json({ deleted: true });
+});
+
+app.post('/api/admin/orders/import', requireAdmin, (req, res) => {
+  const body = req.body as Partial<StoredOrderRecord>;
+  if (!body.bounds || !body.settings || !body.woodSpecies) {
+    res.status(400).json({ error: 'Invalid order config payload.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const record: StoredOrderRecord = {
+    id: body.id || generateShortCode('TF'),
+    channel: body.channel === 'direct' ? 'direct' : 'etsy',
+    status: body.status || 'design_saved',
+    createdAt: body.createdAt || now,
+    updatedAt: now,
+    customerName: body.customerName || 'Imported Order',
+    customerEmail: body.customerEmail || '',
+    customerPhone: body.customerPhone,
+    engravingText: body.engravingText,
+    notes: body.notes,
+    woodSpecies: body.woodSpecies,
+    locationLabel: body.locationLabel || 'Custom Map',
+    bounds: body.bounds,
+    settings: body.settings,
+    tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    previewDataUrl: body.previewDataUrl,
+  };
+  insertOrder(record);
+  res.status(201).json({ order: record });
+});
+
+// ==================== OPTIONAL BUILT-IN STATIC SERVING BY HOSTNAME ====================
+// On Hostinger VPS, Caddy can serve dist-etsy/dist-direct/dist-admin directly OR
+// proxy everything to this Node server, which routes cleanly by Host header!
+const distEtsy = path.resolve(process.cwd(), 'dist-etsy');
+const distDirect = path.resolve(process.cwd(), 'dist-direct');
+const distAdmin = path.resolve(process.cwd(), 'dist-admin');
+
+const etsyHost = (process.env.ETSY_HOST || 'design.').toLowerCase();
+const adminHost = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
+
+function resolveDistDir(req: express.Request): string | null {
+  const host = (req.hostname || '').toLowerCase();
+  if (host.startsWith(adminHost) || req.path.startsWith('/admin')) {
+    return fs.existsSync(distAdmin) ? distAdmin : null;
+  }
+  if (host.startsWith(etsyHost) || req.path.startsWith('/etsy')) {
+    return fs.existsSync(distEtsy) ? distEtsy : null;
+  }
+  return fs.existsSync(distDirect) ? distDirect : null;
+}
+
+if (fs.existsSync(distEtsy) || fs.existsSync(distDirect) || fs.existsSync(distAdmin)) {
+  // Mount explicit preview prefixes for easy single-host local testing: /etsy, /direct, /admin
+  if (fs.existsSync(distEtsy)) app.use('/etsy', express.static(distEtsy));
+  if (fs.existsSync(distDirect)) app.use('/direct', express.static(distDirect));
+  if (fs.existsSync(distAdmin)) app.use('/admin', express.static(distAdmin));
+
+  // Hostname-based root serving (design.domain -> dist-etsy, admin.domain -> dist-admin, shop.domain -> dist-direct)
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const dir = resolveDistDir(req);
+    if (!dir) {
+      next();
+      return;
+    }
+    express.static(dir)(req, res, () => {
+      res.sendFile(path.join(dir, 'index.html'));
+    });
+  });
+}
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`TopoForge server listening on http://0.0.0.0:${PORT}`);
+  console.log(`  Stripe Checkout: ${stripe ? 'LIVE/CONFIGURED' : 'DEMO MODE (set STRIPE_SECRET_KEY)'}`);
+  console.log(`  Fixed Price:     ${(FIXED_PRICE_CENTS / 100).toFixed(2)} ${CURRENCY}`);
+});

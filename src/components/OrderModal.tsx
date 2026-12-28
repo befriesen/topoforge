@@ -3,14 +3,25 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  CreditCard,
   FileDown,
   Link2,
+  Loader2,
   Send,
+  Tag,
   X,
 } from 'lucide-react';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { downloadOrderConfig } from '../core/orders/orderConfig';
-import type { CustomerOrder, GpxTrack, MeshStats, ModelSettings, WoodSpeciesId } from '../core/types';
+import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import type {
+  CustomerOrder,
+  GpxTrack,
+  MeshStats,
+  ModelSettings,
+  StoreConfig,
+  WoodSpeciesId,
+} from '../core/types';
 
 interface OrderModalProps {
   open: boolean;
@@ -19,8 +30,11 @@ interface OrderModalProps {
   settings: ModelSettings;
   tracks: GpxTrack[];
   stats: MeshStats | null;
+  storeConfig: StoreConfig | null;
   previewDataUrl?: string;
   submittedOrder: CustomerOrder | null;
+  submitting: boolean;
+  submitError: string | null;
   shareUrl: string;
   onClose: () => void;
   onSubmitOrder: (payload: {
@@ -29,7 +43,12 @@ interface OrderModalProps {
     customerPhone: string;
     engravingText: string;
     notes: string;
+    honeypot: string;
   }) => void;
+}
+
+function formatPrice(cents: number, currency: string): string {
+  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)} ${currency.toUpperCase()}`;
 }
 
 export function OrderModal({
@@ -39,8 +58,11 @@ export function OrderModal({
   settings,
   tracks,
   stats,
+  storeConfig,
   previewDataUrl,
   submittedOrder,
+  submitting,
+  submitError,
   shareUrl,
   onClose,
   onSubmitOrder,
@@ -61,16 +83,15 @@ export function OrderModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (honeypot.trim() !== '') {
-      return; // silently block bot submission
-    }
-    if (!customerName.trim()) {
-      setFormError('Please enter your name.');
-      return;
-    }
-    if (!customerEmail.trim() || !customerEmail.includes('@')) {
-      setFormError('Please enter a valid email address so we can follow up.');
-      return;
+    if (!IS_ETSY_SITE) {
+      if (!customerName.trim()) {
+        setFormError('Please enter your name.');
+        return;
+      }
+      if (!customerEmail.trim() || !customerEmail.includes('@')) {
+        setFormError('Please enter a valid email address so we can send your confirmation.');
+        return;
+      }
     }
     setFormError(null);
     onSubmitOrder({
@@ -79,6 +100,7 @@ export function OrderModal({
       customerPhone: customerPhone.trim(),
       engravingText: engravingText.trim(),
       notes: notes.trim(),
+      honeypot,
     });
   };
 
@@ -102,19 +124,41 @@ export function OrderModal({
     }
   };
 
+  const modalTitle = submittedOrder
+    ? IS_ETSY_SITE
+      ? 'Your Etsy Design Code is Ready'
+      : IS_DIRECT_SITE
+        ? 'Order Confirmed'
+        : 'Order Config Ready'
+    : IS_ETSY_SITE
+      ? 'Save Design for Etsy'
+      : IS_DIRECT_SITE
+        ? 'Order Your Custom Wood Map'
+        : 'Submit Custom Carving Order';
+
+  const modalSubtitle = submittedOrder
+    ? IS_ETSY_SITE
+      ? 'Copy this code and paste it into the Personalization box on our Etsy listing.'
+      : IS_DIRECT_SITE
+        ? 'Your custom terrain carving order has been recorded.'
+        : 'Your .topoforge.json order config (with all settings & GPX tracks) has been downloaded.'
+    : IS_ETSY_SITE
+      ? 'Generate a short design code linking your exact map, wood choice, and GPX route to your Etsy order.'
+      : IS_DIRECT_SITE
+        ? storeConfig?.shippingNote || 'Hand-carved solid hardwood · Secure checkout via Stripe.'
+        : 'Fixed-price custom wood carving. Payment and shipping/pickup are arranged separately.';
+
+  const displayError = formError || submitError;
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="order-modal-title">
       <div className="modal-card">
         <div className="modal-header">
           <div>
             <h2 id="order-modal-title" className="modal-title">
-              {submittedOrder ? 'Order Config Ready' : 'Submit Custom Carving Order'}
+              {modalTitle}
             </h2>
-            <p className="modal-subtitle">
-              {submittedOrder
-                ? 'Your .topoforge.json order config (with all settings & GPX tracks) has been downloaded.'
-                : 'Fixed-price custom wood carving. Payment and shipping/pickup are arranged separately.'}
-            </p>
+            <p className="modal-subtitle">{modalSubtitle}</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
             <X size={18} />
@@ -125,27 +169,46 @@ export function OrderModal({
           <div className="modal-body">
             <div className="confirmation-box">
               <CheckCircle2 size={28} style={{ color: 'var(--status-ok)', flexShrink: 0 }} />
-              <div>
-                <div className="confirmation-heading">Order Reference</div>
+              <div style={{ flex: 1 }}>
+                <div className="confirmation-heading">
+                  {IS_ETSY_SITE ? 'Etsy Personalization Design Code' : 'Order Reference'}
+                </div>
                 <div className="confirmation-id-row">
-                  <span className="confirmation-id">{submittedOrder.id}</span>
+                  <span className="confirmation-id" id="generated-order-code">
+                    {submittedOrder.id}
+                  </span>
                   <button
                     type="button"
-                    className="secondary-btn"
-                    style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                    id="copy-order-code-btn"
+                    className="primary-btn"
+                    style={{ height: 30, padding: '0 11px', fontSize: 12 }}
                     onClick={() => handleCopyId(submittedOrder.id)}
                   >
-                    {copiedId ? <ClipboardCheck size={12} /> : <Copy size={12} />}
-                    {copiedId ? 'Copied' : 'Copy ID'}
+                    {copiedId ? <ClipboardCheck size={13} /> : <Copy size={13} />}
+                    {copiedId ? 'Copied!' : IS_ETSY_SITE ? 'Copy Code for Etsy' : 'Copy ID'}
                   </button>
                 </div>
-                <p className="field-hint" style={{ marginTop: 6 }}>
-                  Send the downloaded <strong>.topoforge.json</strong> file to us along with your order
-                  reference. It contains your exact map bounds,{' '}
-                  <strong>{WOOD_PALETTES[submittedOrder.woodSpecies].label}</strong> wood choice,{' '}
-                  {submittedOrder.settings.shadowboxFrame ? 'Black Shadowbox Frame' : 'unframed block'},
-                  and {submittedOrder.tracks.length} embedded GPX route(s).
-                </p>
+
+                {IS_ETSY_SITE ? (
+                  <ol className="etsy-steps-list">
+                    <li>
+                      Click <strong>Copy Code for Etsy</strong> above (<code>{submittedOrder.id}</code>).
+                    </li>
+                    <li>
+                      Return to our Etsy listing and paste <strong>{submittedOrder.id}</strong> into
+                      the <strong>Personalization</strong> box before completing your Etsy purchase.
+                    </li>
+                  </ol>
+                ) : (
+                  <p className="field-hint" style={{ marginTop: 6 }}>
+                    We have saved your exact map bounds,{' '}
+                    <strong>{WOOD_PALETTES[submittedOrder.woodSpecies].label}</strong> wood choice,{' '}
+                    {submittedOrder.settings.shadowboxFrame
+                      ? 'Black Shadowbox Frame'
+                      : 'unframed block'}
+                    , and {submittedOrder.tracks.length} GPX route(s).
+                  </p>
+                )}
               </div>
             </div>
 
@@ -158,24 +221,26 @@ export function OrderModal({
             )}
 
             <div className="btn-row">
-              <button
-                type="button"
-                id="redownload-config-btn"
-                className="primary-btn"
-                style={{ height: 36 }}
-                onClick={() => downloadOrderConfig(submittedOrder)}
-              >
-                <FileDown size={15} />
-                <span>Download Order Config</span>
-              </button>
+              {!IS_ETSY_SITE && !IS_DIRECT_SITE && (
+                <button
+                  type="button"
+                  id="redownload-config-btn"
+                  className="primary-btn"
+                  style={{ height: 36 }}
+                  onClick={() => downloadOrderConfig(submittedOrder)}
+                >
+                  <FileDown size={15} />
+                  <span>Download Order Config</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="secondary-btn"
-                style={{ height: 36 }}
+                style={{ height: 36, gridColumn: IS_ETSY_SITE || IS_DIRECT_SITE ? 'span 2' : undefined }}
                 onClick={handleCopyShareLink}
               >
                 <Link2 size={14} />
-                <span>{copiedLink ? 'Link Copied!' : 'Copy Share Link'}</span>
+                <span>{copiedLink ? 'Preview Link Copied!' : 'Copy Shareable Preview Link'}</span>
               </button>
             </div>
 
@@ -236,71 +301,110 @@ export function OrderModal({
                       {stats.scaleDenominator.toLocaleString()}
                     </span>
                   )}
+                  {IS_DIRECT_SITE && storeConfig && (
+                    <span className="price-summary-line">
+                      <strong>Price:</strong>{' '}
+                      {formatPrice(storeConfig.fixedPriceCents, storeConfig.currency)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            <div className="form-grid-2">
-              <div className="field-row">
-                <label htmlFor="order-name" className="field-label">
-                  Full Name *
-                </label>
-                <input
-                  id="order-name"
-                  type="text"
-                  className="text-input"
-                  placeholder="Alex Morgan"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  required
-                />
+            {IS_ETSY_SITE ? (
+              <div className="form-grid-2">
+                <div className="field-row">
+                  <label htmlFor="order-name" className="field-label">
+                    Your Name / Etsy Name (optional)
+                  </label>
+                  <input
+                    id="order-name"
+                    type="text"
+                    className="text-input"
+                    placeholder="Helps match your Etsy order"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="order-engraving" className="field-label">
+                    Back Engraving / Title (optional)
+                  </label>
+                  <input
+                    id="order-engraving"
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g. Mt. Rundle · Aug 2026"
+                    value={engravingText}
+                    onChange={(e) => setEngravingText(e.target.value)}
+                  />
+                </div>
               </div>
+            ) : (
+              <>
+                <div className="form-grid-2">
+                  <div className="field-row">
+                    <label htmlFor="order-name" className="field-label">
+                      Full Name *
+                    </label>
+                    <input
+                      id="order-name"
+                      type="text"
+                      className="text-input"
+                      placeholder="Alex Morgan"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      required
+                    />
+                  </div>
 
-              <div className="field-row">
-                <label htmlFor="order-email" className="field-label">
-                  Email Address *
-                </label>
-                <input
-                  id="order-email"
-                  type="email"
-                  className="text-input"
-                  placeholder="alex@example.com"
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
+                  <div className="field-row">
+                    <label htmlFor="order-email" className="field-label">
+                      Email Address *
+                    </label>
+                    <input
+                      id="order-email"
+                      type="email"
+                      className="text-input"
+                      placeholder="alex@example.com"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
 
-            <div className="form-grid-2">
-              <div className="field-row">
-                <label htmlFor="order-phone" className="field-label">
-                  Phone (optional)
-                </label>
-                <input
-                  id="order-phone"
-                  type="tel"
-                  className="text-input"
-                  placeholder="(403) 555-0192"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                />
-              </div>
+                <div className="form-grid-2">
+                  <div className="field-row">
+                    <label htmlFor="order-phone" className="field-label">
+                      Phone (optional)
+                    </label>
+                    <input
+                      id="order-phone"
+                      type="tel"
+                      className="text-input"
+                      placeholder="(403) 555-0192"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                    />
+                  </div>
 
-              <div className="field-row">
-                <label htmlFor="order-engraving" className="field-label">
-                  Back Engraving / Title (optional)
-                </label>
-                <input
-                  id="order-engraving"
-                  type="text"
-                  className="text-input"
-                  placeholder="e.g. Mt. Rundle · Aug 2026"
-                  value={engravingText}
-                  onChange={(e) => setEngravingText(e.target.value)}
-                />
-              </div>
-            </div>
+                  <div className="field-row">
+                    <label htmlFor="order-engraving" className="field-label">
+                      Back Engraving / Title (optional)
+                    </label>
+                    <input
+                      id="order-engraving"
+                      type="text"
+                      className="text-input"
+                      placeholder="e.g. Mt. Rundle · Aug 2026"
+                      value={engravingText}
+                      onChange={(e) => setEngravingText(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="field-row">
               <label htmlFor="order-notes" className="field-label">
@@ -310,21 +414,47 @@ export function OrderModal({
                 id="order-notes"
                 className="text-area"
                 rows={2}
-                placeholder="Any notes on finish, hanging hardware, or pickup/shipping preferences…"
+                placeholder="Any notes on orientation, finish, or gift message…"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
             </div>
 
-            {formError && <div className="error-banner">{formError}</div>}
+            {displayError && <div className="error-banner">{displayError}</div>}
 
             <div className="modal-footer">
-              <button type="button" className="secondary-btn" onClick={onClose}>
+              <button type="button" className="secondary-btn" onClick={onClose} disabled={submitting}>
                 Cancel
               </button>
-              <button type="submit" id="confirm-submit-order-btn" className="primary-btn">
-                <Send size={14} />
-                <span>Generate Order Config</span>
+              <button
+                type="submit"
+                id="confirm-submit-order-btn"
+                className="primary-btn"
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <Loader2 size={14} className="spin" />
+                ) : IS_ETSY_SITE ? (
+                  <Tag size={14} />
+                ) : IS_DIRECT_SITE ? (
+                  <CreditCard size={14} />
+                ) : (
+                  <Send size={14} />
+                )}
+                <span>
+                  {submitting
+                    ? 'Saving…'
+                    : IS_ETSY_SITE
+                      ? 'Generate Etsy Design Code'
+                      : IS_DIRECT_SITE
+                        ? storeConfig?.stripeLive
+                          ? `Continue to Checkout (${formatPrice(
+                              storeConfig.fixedPriceCents,
+                              storeConfig.currency
+                            )})`
+                          : 'Place Order'
+                        : 'Generate Order Config'}
+                </span>
               </button>
             </div>
           </form>

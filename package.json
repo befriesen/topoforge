@@ -5,19 +5,30 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:server": "node --experimental-strip-types --watch server/index.ts",
+    "server": "node --experimental-strip-types server/index.ts",
     "build": "tsc -b && vite build",
+    "build:etsy": "VITE_SITE_MODE=etsy vite build --outDir dist-etsy",
+    "build:direct": "VITE_SITE_MODE=direct vite build --outDir dist-direct",
+    "build:admin": "VITE_SITE_MODE=admin vite build --outDir dist-admin",
+    "build:all": "tsc -b && npm run build:etsy && npm run build:direct && npm run build:admin",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
     "geotiff": "^3.0.5",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "stripe": "^23.4.0",
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
@@ -25,6 +36,7 @@
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.98.0",
+    "tsx": "^4.23.16",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
     "vite-plugin-singlefile": "^2.3.4"

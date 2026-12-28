@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Map as MapIcon, SlidersHorizontal } from 'lucide-react';
+import { Box, CheckCircle2, Map as MapIcon, SlidersHorizontal, X } from 'lucide-react';
 import { ControlSidebar } from './components/ControlSidebar';
 import { ExamplePhotoModal } from './components/ExamplePhotoModal';
 import { HeaderBar } from './components/HeaderBar';
@@ -8,6 +8,18 @@ import { OrderModal } from './components/OrderModal';
 import { OrdersDrawer } from './components/OrdersDrawer';
 import { Preview3DPane } from './components/Preview3DPane';
 import { ShopAuthModal } from './components/ShopAuthModal';
+import {
+  adminCheckSession,
+  adminDeleteOrder,
+  adminImportOrder,
+  adminListOrders,
+  adminLogout,
+  adminUpdateOrder,
+  fetchPublicOrderStatus,
+  fetchStoreConfig,
+  submitDirectCheckout,
+  submitEtsyDesign,
+} from './core/api/client';
 import { compositeElevationProvider } from './core/elevation/CompositeElevationProvider';
 import { FAMOUS_PLACES, makeBoundsSquare, mergeBounds, padBounds } from './core/geo';
 import { parseGpxText } from './core/gpx/parseGpx';
@@ -20,6 +32,12 @@ import {
   encodeDesignUrl,
 } from './core/orders/orderConfig';
 import { generateOrderId, orderStore } from './core/orders/orderStore';
+import {
+  IS_ADMIN_SITE,
+  IS_DIRECT_SITE,
+  IS_ETSY_SITE,
+  IS_STATIC_SITE,
+} from './core/siteMode';
 import type {
   AppMode,
   BasemapId,
@@ -32,6 +50,7 @@ import type {
   OrderStatus,
   PreviewMaterialMode,
   PreviewQuality,
+  StoreConfig,
   ViewMode,
   WoodSpeciesId,
 } from './core/types';
@@ -66,14 +85,25 @@ const INITIAL_SETTINGS: ModelSettings = {
 type MobileStep = 'map' | 'customize' | 'preview';
 
 export function App() {
-  // Private #shop route & passcode gate (never exposed in customer UI)
-  const [shopUnlocked, setShopUnlocked] = useState<boolean>(
-    () => sessionStorage.getItem('topoforge_shop_unlocked') === '1'
+  // Admin authentication state:
+  // - On ADMIN build: verified via server HttpOnly session cookie (/api/admin/me)
+  // - On STATIC build (GitHub Pages): unlocked via #shop hash + passcode
+  // - On ETSY & DIRECT builds: NEVER enters shop/admin mode under any circumstances!
+  const [adminAuthenticated, setAdminAuthenticated] = useState<boolean>(() =>
+    IS_STATIC_SITE ? sessionStorage.getItem('topoforge_shop_unlocked') === '1' : false
   );
-  const [shopRequested, setShopRequested] = useState<boolean>(
-    () => window.location.hash === '#shop'
+  const [adminChecking, setAdminChecking] = useState<boolean>(IS_ADMIN_SITE);
+  const [staticShopRequested, setStaticShopRequested] = useState<boolean>(
+    () => IS_STATIC_SITE && window.location.hash === '#shop'
   );
-  const appMode: AppMode = shopRequested && shopUnlocked ? 'shop' : 'customer';
+
+  const appMode: AppMode = IS_ADMIN_SITE
+    ? adminAuthenticated
+      ? 'shop'
+      : 'customer'
+    : IS_STATIC_SITE && staticShopRequested && adminAuthenticated
+      ? 'shop'
+      : 'customer';
 
   const [liveBounds, setLiveBounds] = useState<GeoBounds>(FAMOUS_PLACES[0].bounds);
   const [committedBounds, setCommittedBounds] = useState<GeoBounds>(FAMOUS_PLACES[0].bounds);
@@ -99,28 +129,99 @@ export function App() {
   const [exportingStl, setExportingStl] = useState(false);
   const [demError, setDemError] = useState<string | null>(null);
 
-  // Modals & Shop Orders
-  const [orders, setOrders] = useState<CustomerOrder[]>(() => orderStore.listOrders());
+  // Direct storefront config & Stripe return banner
+  const [storeConfig, setStoreConfig] = useState<StoreConfig | null>(null);
+  const [returnBanner, setReturnBanner] = useState<{
+    orderId: string;
+    paid: boolean;
+    locationLabel?: string;
+  } | null>(null);
+
+  // Modals & Orders
+  const [orders, setOrders] = useState<CustomerOrder[]>(() =>
+    IS_STATIC_SITE ? orderStore.listOrders() : []
+  );
+  const [loadingOrders, setLoadingOrders] = useState(false);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [exampleModalOpen, setExampleModalOpen] = useState(false);
   const [ordersDrawerOpen, setOrdersDrawerOpen] = useState(false);
   const [pendingSnapshot, setPendingSnapshot] = useState<string | undefined>(undefined);
   const [submittedOrder, setSubmittedOrder] = useState<CustomerOrder | null>(null);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [pendingExportOrderId, setPendingExportOrderId] = useState<string | null>(null);
 
   const prevGeoRef = useRef<SolidTerrainModel['previewGeometry'] | null>(null);
   const snapshotCaptureRef = useRef<(() => string | undefined) | null>(null);
 
-  // Listen to URL hash for #shop (private shop access) or #design=... (shared customer link)
+  const refreshAdminOrders = useCallback(async () => {
+    if (!IS_ADMIN_SITE) return;
+    setLoadingOrders(true);
+    try {
+      const res = await adminListOrders();
+      setOrders(res.orders);
+    } catch {
+      // ignore if session expired
+    } finally {
+      setLoadingOrders(false);
+    }
+  }, []);
+
+  // Check server admin session on Admin build
+  useEffect(() => {
+    if (!IS_ADMIN_SITE) return;
+    setAdminChecking(true);
+    adminCheckSession()
+      .then((res) => {
+        setAdminAuthenticated(res.authenticated);
+        if (res.authenticated) {
+          void refreshAdminOrders();
+        }
+      })
+      .catch(() => setAdminAuthenticated(false))
+      .finally(() => setAdminChecking(false));
+  }, [refreshAdminOrders]);
+
+  // Fetch fixed price & shipping note on Direct Storefront build (NEVER called on Etsy build!)
+  useEffect(() => {
+    if (!IS_DIRECT_SITE) return;
+    fetchStoreConfig()
+      .then((cfg) => setStoreConfig(cfg))
+      .catch(() => {});
+
+    // Check Stripe Checkout return query params (?order=ORD-...&paid=1 or &canceled=1)
+    const params = new URLSearchParams(window.location.search);
+    const returnedOrder = params.get('order');
+    const isPaid = params.get('paid') === '1';
+    const isCanceled = params.get('canceled') === '1';
+    if (returnedOrder && (isPaid || isCanceled)) {
+      fetchPublicOrderStatus(returnedOrder)
+        .then((info) => {
+          setReturnBanner({
+            orderId: info.id,
+            paid: isPaid || info.status === 'paid',
+            locationLabel: info.locationLabel,
+          });
+        })
+        .catch(() => {
+          setReturnBanner({ orderId: returnedOrder, paid: isPaid });
+        });
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
+
+  // Listen to URL hash for #design=... share links (and #shop on static builds only)
   useEffect(() => {
     const applyHash = () => {
       const h = window.location.hash;
-      if (h === '#shop') {
-        setShopRequested(true);
+      if (IS_STATIC_SITE && h === '#shop') {
+        setStaticShopRequested(true);
         return;
       }
-      setShopRequested(false);
+      if (IS_STATIC_SITE) {
+        setStaticShopRequested(false);
+      }
       const shared = decodeDesignFromHash(h);
       if (shared) {
         const [north, south, east, west] = shared.b;
@@ -151,7 +252,6 @@ export function App() {
     snapshotCaptureRef.current = fn;
   }, []);
 
-  // Determine active sampling resolution: Fast (120) vs Full-Res (350) vs Shop override
   const activeSampleRes =
     previewQuality === 'fast'
       ? FAST_PREVIEW_SAMPLES
@@ -201,7 +301,6 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
-        // Customer mode NEVER receives STL buffers
         const built = await buildTerrainInWorker(
           elevationGrid,
           tracks,
@@ -248,18 +347,16 @@ export function App() {
   }, []);
 
   /**
-   * Private Shop-only production STL exporter.
-   * Dynamically imports exportStl.ts so customer bundles never execute or expose STL export.
-   * Always builds at full production resolution (settings.meshResolution, default 400x400) if currently in Fast preview.
+   * Private Admin-only production STL exporter.
+   * Strictly dead-code-eliminated from Etsy and Direct builds via compile-time IS_ADMIN_SITE / IS_STATIC_SITE guard.
    */
   const handleDownloadStl = useCallback(async () => {
-    if (appMode !== 'shop' || !shopUnlocked) return;
+    if ((!IS_ADMIN_SITE && !IS_STATIC_SITE) || appMode !== 'shop' || !adminAuthenticated) return;
     setExportingStl(true);
     try {
       const { downloadBinaryStl, encodeBinaryStl } = await import('./core/mesh/exportStl');
 
       let modelForExport = solidModel;
-      // If currently viewing in Fast preview (or missing STL buffers), fetch & build full production resolution
       if (
         !modelForExport ||
         modelForExport.stlIndices.length === 0 ||
@@ -299,7 +396,7 @@ export function App() {
     }
   }, [
     appMode,
-    shopUnlocked,
+    adminAuthenticated,
     solidModel,
     previewQuality,
     committedBounds,
@@ -311,7 +408,6 @@ export function App() {
     activeOrderId,
   ]);
 
-  // Trigger STL export automatically after loading an order via "Export STL" in Shop drawer
   useEffect(() => {
     if (
       appMode === 'shop' &&
@@ -448,38 +544,126 @@ export function App() {
     const snap = snapshotCaptureRef.current?.();
     setPendingSnapshot(snap);
     setSubmittedOrder(null);
+    setSubmitError(null);
     setOrderModalOpen(true);
   }, []);
 
   const handleSubmitOrder = useCallback(
-    (payload: {
+    async (payload: {
       customerName: string;
       customerEmail: string;
       customerPhone: string;
       engravingText: string;
       notes: string;
+      honeypot: string;
     }) => {
-      const order: CustomerOrder = {
-        id: generateOrderId(),
-        createdAt: new Date().toISOString(),
-        status: 'new',
-        customerName: payload.customerName,
-        customerEmail: payload.customerEmail,
-        customerPhone: payload.customerPhone || undefined,
-        engravingText: payload.engravingText || undefined,
-        notes: payload.notes || undefined,
-        woodSpecies,
-        locationLabel,
-        bounds: { ...committedBounds },
-        settings: { ...settings },
-        tracks: tracks.filter((t) => t.visible),
-        previewDataUrl: pendingSnapshot,
-      };
-      const updated = orderStore.saveOrder(order);
-      setOrders(updated);
-      setSubmittedOrder(order);
-      // Automatically download the customer's .topoforge.json config (never an STL!)
-      downloadOrderConfig(order);
+      setSubmittingOrder(true);
+      setSubmitError(null);
+      const visibleTracks = tracks.filter((t) => t.visible);
+
+      try {
+        if (IS_ETSY_SITE) {
+          const res = await submitEtsyDesign({
+            customerName: payload.customerName,
+            engravingText: payload.engravingText,
+            notes: payload.notes,
+            honeypot: payload.honeypot,
+            woodSpecies,
+            locationLabel,
+            bounds: { ...committedBounds },
+            settings: { ...settings },
+            tracks: visibleTracks,
+            previewDataUrl: pendingSnapshot,
+          });
+          setSubmittedOrder({
+            id: res.id,
+            channel: 'etsy',
+            createdAt: res.createdAt,
+            status: 'design_saved',
+            customerName: payload.customerName,
+            customerEmail: '',
+            engravingText: payload.engravingText || undefined,
+            notes: payload.notes || undefined,
+            woodSpecies,
+            locationLabel,
+            bounds: { ...committedBounds },
+            settings: { ...settings },
+            tracks: visibleTracks,
+            previewDataUrl: pendingSnapshot,
+          });
+          return;
+        }
+
+        if (IS_DIRECT_SITE) {
+          const res = await submitDirectCheckout({
+            customerName: payload.customerName,
+            customerEmail: payload.customerEmail,
+            customerPhone: payload.customerPhone || undefined,
+            engravingText: payload.engravingText || undefined,
+            notes: payload.notes || undefined,
+            honeypot: payload.honeypot,
+            woodSpecies,
+            locationLabel,
+            bounds: { ...committedBounds },
+            settings: { ...settings },
+            tracks: visibleTracks,
+            previewDataUrl: pendingSnapshot,
+          });
+
+          // Redirect straight to Stripe Hosted Checkout when live!
+          if (res.checkoutUrl) {
+            window.location.href = res.checkoutUrl;
+            return;
+          }
+
+          // Demo mode fallback (when STRIPE_SECRET_KEY is not yet configured in .env)
+          setSubmittedOrder({
+            id: res.orderId,
+            channel: 'direct',
+            createdAt: new Date().toISOString(),
+            status: 'paid',
+            customerName: payload.customerName,
+            customerEmail: payload.customerEmail,
+            customerPhone: payload.customerPhone || undefined,
+            engravingText: payload.engravingText || undefined,
+            notes: payload.notes || undefined,
+            woodSpecies,
+            locationLabel,
+            bounds: { ...committedBounds },
+            settings: { ...settings },
+            tracks: visibleTracks,
+            previewDataUrl: pendingSnapshot,
+          });
+          return;
+        }
+
+        // Static mode (GitHub Pages fallback): save locally & download .topoforge.json config
+        const order: CustomerOrder = {
+          id: generateOrderId(),
+          channel: 'etsy',
+          createdAt: new Date().toISOString(),
+          status: 'new',
+          customerName: payload.customerName,
+          customerEmail: payload.customerEmail,
+          customerPhone: payload.customerPhone || undefined,
+          engravingText: payload.engravingText || undefined,
+          notes: payload.notes || undefined,
+          woodSpecies,
+          locationLabel,
+          bounds: { ...committedBounds },
+          settings: { ...settings },
+          tracks: visibleTracks,
+          previewDataUrl: pendingSnapshot,
+        };
+        const updated = orderStore.saveOrder(order);
+        setOrders(updated);
+        setSubmittedOrder(order);
+        downloadOrderConfig(order);
+      } catch (err) {
+        setSubmitError((err as Error).message || 'Could not submit order. Please try again.');
+      } finally {
+        setSubmittingOrder(false);
+      }
     },
     [woodSpecies, locationLabel, committedBounds, settings, tracks, pendingSnapshot]
   );
@@ -499,12 +683,18 @@ export function App() {
   }, []);
 
   const handleImportOrder = useCallback(
-    (order: CustomerOrder) => {
-      const updated = orderStore.saveOrder(order);
-      setOrders(updated);
-      handleLoadOrder(order);
+    async (order: CustomerOrder) => {
+      if (IS_ADMIN_SITE) {
+        const res = await adminImportOrder(order);
+        await refreshAdminOrders();
+        handleLoadOrder(res.order);
+      } else {
+        const updated = orderStore.saveOrder(order);
+        setOrders(updated);
+        handleLoadOrder(order);
+      }
     },
-    [handleLoadOrder]
+    [handleLoadOrder, refreshAdminOrders]
   );
 
   const handleDownloadOrderStl = useCallback(
@@ -520,13 +710,26 @@ export function App() {
     [appMode, activeOrderId, solidModel, fetchingDem, buildingMesh, handleDownloadStl, handleLoadOrder]
   );
 
-  const handleOrderStatusChange = useCallback((id: string, status: OrderStatus) => {
-    setOrders(orderStore.updateOrderStatus(id, status));
-  }, []);
+  const handleOrderStatusChange = useCallback(
+    async (id: string, status: OrderStatus) => {
+      if (IS_ADMIN_SITE) {
+        await adminUpdateOrder(id, { status });
+        setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+      } else {
+        setOrders(orderStore.updateOrderStatus(id, status));
+      }
+    },
+    []
+  );
 
   const handleDeleteOrder = useCallback(
-    (id: string) => {
-      setOrders(orderStore.deleteOrder(id));
+    async (id: string) => {
+      if (IS_ADMIN_SITE) {
+        await adminDeleteOrder(id);
+        setOrders((prev) => prev.filter((o) => o.id !== id));
+      } else {
+        setOrders(orderStore.deleteOrder(id));
+      }
       if (activeOrderId === id) setActiveOrderId(null);
     },
     [activeOrderId]
@@ -537,13 +740,20 @@ export function App() {
     navigator.clipboard?.writeText(url).catch(() => {});
   }, [locationLabel, committedBounds, woodSpecies, settings]);
 
-  const handleExitShop = useCallback(() => {
-    sessionStorage.removeItem('topoforge_shop_unlocked');
-    setShopUnlocked(false);
-    setShopRequested(false);
-    setOrdersDrawerOpen(false);
-    if (materialMode === 'topo') setMaterialMode(woodSpecies);
-    window.history.replaceState(null, '', window.location.pathname);
+  const handleExitShop = useCallback(async () => {
+    if (IS_ADMIN_SITE) {
+      await adminLogout().catch(() => {});
+      setAdminAuthenticated(false);
+      setOrders([]);
+      setOrdersDrawerOpen(false);
+    } else {
+      sessionStorage.removeItem('topoforge_shop_unlocked');
+      setAdminAuthenticated(false);
+      setStaticShopRequested(false);
+      setOrdersDrawerOpen(false);
+      if (materialMode === 'topo') setMaterialMode(woodSpecies);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
   }, [materialMode, woodSpecies]);
 
   const isLoading = fetchingDem || buildingMesh || exportingStl;
@@ -558,6 +768,9 @@ export function App() {
         : 'Updating 3D preview…';
 
   const shareUrl = encodeDesignUrl(locationLabel, committedBounds, woodSpecies, settings);
+  const showAdminGate =
+    (IS_ADMIN_SITE && !adminChecking && !adminAuthenticated) ||
+    (IS_STATIC_SITE && staticShopRequested && !adminAuthenticated);
 
   return (
     <div className={`app-shell mobile-step-${mobileStep}`}>
@@ -565,6 +778,7 @@ export function App() {
         appMode={appMode}
         viewMode={viewMode}
         stats={solidModel?.stats ?? null}
+        storeConfig={storeConfig}
         lockSquare={settings.lockSquare}
         canAct={Boolean(solidModel && !isLoading)}
         orderCount={orders.length}
@@ -573,10 +787,36 @@ export function App() {
         onOpenExamplePhoto={() => setExampleModalOpen(true)}
         onCopyShareLink={handleCopyShareLink}
         onOpenOrderModal={handleOpenOrderModal}
-        onOpenOrdersDrawer={() => setOrdersDrawerOpen(true)}
+        onOpenOrdersDrawer={() => {
+          setOrdersDrawerOpen(true);
+          if (IS_ADMIN_SITE) void refreshAdminOrders();
+        }}
         onDownloadStl={() => void handleDownloadStl()}
-        onExitShop={handleExitShop}
+        onExitShop={() => void handleExitShop()}
       />
+
+      {returnBanner && (
+        <div className={`return-banner ${returnBanner.paid ? 'paid' : 'canceled'}`} role="status">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CheckCircle2 size={16} />
+            <span>
+              {returnBanner.paid
+                ? `Payment confirmed! Order ${returnBanner.orderId}${
+                    returnBanner.locationLabel ? ` (${returnBanner.locationLabel})` : ''
+                  } is queued for carving.`
+                : `Checkout canceled for order ${returnBanner.orderId}. Your design is still ready whenever you'd like to complete it.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setReturnBanner(null)}
+            aria-label="Dismiss notice"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {/* Mobile 3-Step Wizard Bar (shown <= 820px) */}
       <nav className="mobile-step-bar" aria-label="Customization steps">
@@ -676,38 +916,46 @@ export function App() {
         settings={settings}
         tracks={tracks}
         stats={solidModel?.stats ?? null}
+        storeConfig={storeConfig}
         previewDataUrl={pendingSnapshot}
         submittedOrder={submittedOrder}
+        submitting={submittingOrder}
+        submitError={submitError}
         shareUrl={shareUrl}
         onClose={() => setOrderModalOpen(false)}
-        onSubmitOrder={handleSubmitOrder}
+        onSubmitOrder={(payload) => void handleSubmitOrder(payload)}
       />
 
-      <ExamplePhotoModal
-        open={exampleModalOpen}
-        onClose={() => setExampleModalOpen(false)}
-      />
+      <ExamplePhotoModal open={exampleModalOpen} onClose={() => setExampleModalOpen(false)} />
 
-      <ShopAuthModal
-        open={shopRequested && !shopUnlocked}
-        onUnlocked={() => setShopUnlocked(true)}
-        onCancel={() => {
-          setShopRequested(false);
-          window.history.replaceState(null, '', window.location.pathname);
-        }}
-      />
+      {(IS_ADMIN_SITE || IS_STATIC_SITE) && (
+        <ShopAuthModal
+          open={showAdminGate}
+          allowCancel={!IS_ADMIN_SITE}
+          onUnlocked={() => {
+            setAdminAuthenticated(true);
+            if (IS_ADMIN_SITE) void refreshAdminOrders();
+          }}
+          onCancel={() => {
+            setStaticShopRequested(false);
+            window.history.replaceState(null, '', window.location.pathname);
+          }}
+        />
+      )}
 
-      {appMode === 'shop' && (
+      {(IS_ADMIN_SITE || IS_STATIC_SITE) && appMode === 'shop' && (
         <OrdersDrawer
           open={ordersDrawerOpen}
           orders={orders}
           activeOrderId={activeOrderId}
+          loading={loadingOrders}
           onClose={() => setOrdersDrawerOpen(false)}
-          onImportOrder={handleImportOrder}
+          onRefresh={IS_ADMIN_SITE ? () => void refreshAdminOrders() : undefined}
+          onImportOrder={(order) => void handleImportOrder(order)}
           onLoadOrder={handleLoadOrder}
           onDownloadOrderStl={handleDownloadOrderStl}
-          onStatusChange={handleOrderStatusChange}
-          onDeleteOrder={handleDeleteOrder}
+          onStatusChange={(id, status) => void handleOrderStatusChange(id, status)}
+          onDeleteOrder={(id) => void handleDeleteOrder(id)}
         />
       )}
     </div>
