@@ -5,7 +5,7 @@ import { MapPane } from './components/MapPane';
 import { OrderModal } from './components/OrderModal';
 import { OrdersDrawer } from './components/OrdersDrawer';
 import { Preview3DPane } from './components/Preview3DPane';
-import { defaultElevationProvider } from './core/elevation/TerrariumElevationProvider';
+import { compositeElevationProvider } from './core/elevation/CompositeElevationProvider';
 import { FAMOUS_PLACES, makeBoundsSquare, mergeBounds, padBounds } from './core/geo';
 import { parseGpxText } from './core/gpx/parseGpx';
 import { SAMPLE_RUNDLE_GPX } from './core/gpx/sampleGpx';
@@ -18,6 +18,7 @@ import type {
   BasemapId,
   CustomerOrder,
   ElevationGrid,
+  ElevationSourcePreference,
   GeoBounds,
   GpxTrack,
   ModelSettings,
@@ -59,6 +60,7 @@ export function App() {
   const [settings, setSettings] = useState<ModelSettings>(INITIAL_SETTINGS);
   const [woodSpecies, setWoodSpecies] = useState<WoodSpeciesId>('walnut');
   const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('walnut');
+  const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>('auto');
   const [basemap, setBasemap] = useState<BasemapId>('esri-topo');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
 
@@ -87,7 +89,7 @@ export function App() {
     snapshotCaptureRef.current = fn;
   }, []);
 
-  // 1. Fetch real elevation tiles whenever committedBounds or meshResolution changes
+  // 1. Fetch real elevation data (Auto: Canada 1m NRCan HRDEM / US 1m USGS 3DEP + 30m fallback)
   useEffect(() => {
     const controller = new AbortController();
     setFetchingDem(true);
@@ -95,30 +97,31 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
-        const grid = await defaultElevationProvider.fetchElevationGrid(
+        const grid = await compositeElevationProvider.fetchElevationGrid(
           committedBounds,
           settings.meshResolution,
-          controller.signal
+          controller.signal,
+          elevationPref
         );
         if (!controller.signal.aborted) {
           setElevationGrid(grid);
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          setDemError((err as Error).message || 'Failed to load elevation tiles');
+          setDemError((err as Error).message || 'Failed to load elevation data');
         }
       } finally {
         if (!controller.signal.aborted) {
           setFetchingDem(false);
         }
       }
-    }, 120);
+    }, 140);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [committedBounds, settings.meshResolution]);
+  }, [committedBounds, settings.meshResolution, elevationPref]);
 
   // 2. Rebuild watertight CNC solid mesh & 3D preview
   useEffect(() => {
@@ -129,6 +132,14 @@ export function App() {
       try {
         const processed = processTerrain(elevationGrid, tracks, settings);
         const built = buildSolidTerrainModel(processed, tracks, materialMode);
+
+        // If current verticalExaggeration exceeds the terrain's exact max possible, clamp it cleanly
+        if (settings.verticalExaggeration > processed.maxPossibleExaggeration + 0.001) {
+          setSettings((prev) => ({
+            ...prev,
+            verticalExaggeration: processed.maxPossibleExaggeration,
+          }));
+        }
 
         if (prevGeoRef.current) {
           prevGeoRef.current.dispose();
@@ -193,7 +204,6 @@ export function App() {
     (mode: AppMode) => {
       setAppMode(mode);
       if (mode === 'customer') {
-        // Keep customer view cleanly on wood species + 135x135mm square stock
         if (materialMode === 'topo') setMaterialMode(woodSpecies);
         setSettings((prev) => ({
           ...prev,
@@ -221,7 +231,7 @@ export function App() {
 
   const handleMaterialModeChange = useCallback((mode: PreviewMaterialMode) => {
     setMaterialMode(mode);
-    if (mode !== 'topo') {
+    if (mode !== 'topo' && mode !== 'neutral') {
       setWoodSpecies(mode);
     }
   }, []);
@@ -421,6 +431,7 @@ export function App() {
           bounds={liveBounds}
           settings={settings}
           woodSpecies={woodSpecies}
+          elevationPref={elevationPref}
           tracks={tracks}
           stats={solidModel?.stats ?? null}
           gpxError={gpxError}
@@ -428,6 +439,7 @@ export function App() {
           activeOrderId={activeOrderId}
           onSettingsChange={handleSettingsChange}
           onWoodSpeciesChange={handleWoodSpeciesChange}
+          onElevationPrefChange={setElevationPref}
           onToggleLockSquare={handleToggleLockSquare}
           onAutoFrameGpx={handleAutoFrameGpx}
           onUploadGpxFiles={handleUploadGpxFiles}

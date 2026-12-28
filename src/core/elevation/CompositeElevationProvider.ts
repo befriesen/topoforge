@@ -1,0 +1,125 @@
+import type { ElevationGrid, ElevationSourcePreference, GeoBounds } from '../types';
+import type { ElevationProvider } from './ElevationProvider';
+import { isInCanadaCoverage, NrcanHrdemElevationProvider } from './NrcanHrdemElevationProvider';
+import { TerrariumElevationProvider } from './TerrariumElevationProvider';
+import { isInUsCoverage, Usgs3depElevationProvider } from './Usgs3depElevationProvider';
+
+/**
+ * Smart multi-source elevation provider:
+ * - Automatically fetches 1m LiDAR in Canada (NRCan HRDEM) and the US (USGS 3DEP)
+ * - Seamlessly gap-fills any partial LiDAR project boundaries using AWS Terrarium DEM
+ *   with automatic vertical datum alignment so there are zero edge seams
+ * - Falls back cleanly to AWS Terrarium globally or when LiDAR is unavailable
+ */
+export class CompositeElevationProvider implements ElevationProvider {
+  readonly id = 'composite-lidar';
+  readonly name = 'Auto (Canada/US 1m LiDAR + Global Fallback)';
+  readonly attribution = 'Elevation © NRCan HRDEM / USGS 3DEP / Mapzen AWS';
+
+  private nrcan = new NrcanHrdemElevationProvider();
+  private usgs = new Usgs3depElevationProvider();
+  private terrarium = new TerrariumElevationProvider();
+
+  /** Blend any NaN gaps in a LiDAR grid using a matching baseline grid, aligning vertical datum offset */
+  private fillGapsWithBaseline(primary: ElevationGrid, baseline: ElevationGrid): ElevationGrid {
+    const count = primary.data.length;
+    let missingCount = 0;
+    for (let i = 0; i < count; i++) {
+      if (!Number.isFinite(primary.data[i])) missingCount++;
+    }
+    if (missingCount === 0) return primary;
+
+    // Estimate median/mean vertical datum offset (CGVD2013/NAVD88 vs EGM96) on overlapping pixels
+    let diffSum = 0;
+    let overlapCount = 0;
+    const step = Math.max(1, Math.floor(count / 2000));
+    for (let i = 0; i < count; i += step) {
+      if (Number.isFinite(primary.data[i]) && Number.isFinite(baseline.data[i])) {
+        diffSum += primary.data[i] - baseline.data[i];
+        overlapCount++;
+      }
+    }
+    const datumOffset = overlapCount > 10 ? diffSum / overlapCount : 0;
+
+    const merged = new Float32Array(primary.data);
+    let minElev = Number.POSITIVE_INFINITY;
+    let maxElev = Number.NEGATIVE_INFINITY;
+
+    for (let i = 0; i < count; i++) {
+      let v = merged[i];
+      if (!Number.isFinite(v)) {
+        v = baseline.data[i] + datumOffset;
+        merged[i] = v;
+      }
+      if (v < minElev) minElev = v;
+      if (v > maxElev) maxElev = v;
+    }
+
+    const lidarPct = Math.round(((count - missingCount) / count) * 100);
+    return {
+      ...primary,
+      data: merged,
+      minElev,
+      maxElev,
+      sourceName: lidarPct < 98 ? `${primary.sourceName} (${lidarPct}% + 30m fill)` : primary.sourceName,
+    };
+  }
+
+  async fetchElevationGrid(
+    bounds: GeoBounds,
+    targetMaxSamples: number,
+    signal?: AbortSignal,
+    preference: ElevationSourcePreference = 'auto'
+  ): Promise<ElevationGrid> {
+    if (preference === 'terrarium') {
+      return this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+    }
+
+    // Try Canada 1m LiDAR (NRCan HRDEM) first if inside Canada
+    if (isInCanadaCoverage(bounds)) {
+      try {
+        const lidarGrid = await this.nrcan.fetchElevationGrid(bounds, targetMaxSamples, signal);
+        let hasGaps = false;
+        for (let i = 0; i < lidarGrid.data.length; i++) {
+          if (!Number.isFinite(lidarGrid.data[i])) {
+            hasGaps = true;
+            break;
+          }
+        }
+        if (!hasGaps) return lidarGrid;
+
+        const baseGrid = await this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+        return this.fillGapsWithBaseline(lidarGrid, baseGrid);
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') throw err;
+        // Fall through to USGS (for border regions) or Terrarium
+      }
+    }
+
+    // Try US 1m/10m LiDAR (USGS 3DEP) if inside US
+    if (isInUsCoverage(bounds)) {
+      try {
+        const usgsGrid = await this.usgs.fetchElevationGrid(bounds, targetMaxSamples, signal);
+        let hasGaps = false;
+        for (let i = 0; i < usgsGrid.data.length; i++) {
+          if (!Number.isFinite(usgsGrid.data[i])) {
+            hasGaps = true;
+            break;
+          }
+        }
+        if (!hasGaps) return usgsGrid;
+
+        const baseGrid = await this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+        return this.fillGapsWithBaseline(usgsGrid, baseGrid);
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') throw err;
+        // Fall through to Terrarium
+      }
+    }
+
+    // Global ~30m fallback
+    return this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+  }
+}
+
+export const compositeElevationProvider = new CompositeElevationProvider();

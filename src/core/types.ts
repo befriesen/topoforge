@@ -47,7 +47,9 @@ export type BasemapId = 'esri-topo' | 'open-topo' | 'osm-street' | 'esri-satelli
 
 export type WoodSpeciesId = 'walnut' | 'maple' | 'cherry' | 'oak';
 
-export type PreviewMaterialMode = WoodSpeciesId | 'topo';
+export type PreviewMaterialMode = WoodSpeciesId | 'neutral' | 'topo';
+
+export type ElevationSourcePreference = 'auto' | 'terrarium';
 
 export type GpxStyle = 'raised' | 'v-groove';
 
@@ -62,7 +64,7 @@ export interface ModelSettings {
   baseThicknessMm: number;
   /** Maximum carved terrain relief above the base in millimeters (15.5mm CNC cap) */
   maxReliefMm: number;
-  /** Vertical Z-scale multiplier (1.0 = true scale, capped to maxReliefMm) */
+  /** Vertical Z-scale multiplier (1.0 = true scale, capped to maxPossibleExaggeration) */
   verticalExaggeration: number;
   /** Target grid samples along the longest axis (100 - 400) */
   meshResolution: number;
@@ -102,8 +104,14 @@ export interface MeshStats {
   printHeightMm: number;
   /** Actual carved relief height above baseThicknessMm */
   actualReliefMm: number;
-  /** Whether vertical exaggeration was automatically clamped to maxReliefMm */
+  /** Whether vertical exaggeration is currently at/clamped to the max possible for maxReliefMm */
   reliefCapped: boolean;
+  /** Exact maximum vertical exaggeration possible before exceeding maxReliefMm */
+  maxPossibleExaggeration: number;
+  /** Effective vertical exaggeration applied to the terrain */
+  effectiveExaggeration: number;
+  /** Name of the elevation data source used */
+  sourceName: string;
   minElevM: number;
   maxElevM: number;
   reliefM: number;

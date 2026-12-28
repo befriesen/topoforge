@@ -237,6 +237,9 @@ export function buildSolidTerrainModel(
     printHeightMm: terrain.maxHeightMm,
     actualReliefMm: terrain.actualReliefMm,
     reliefCapped: terrain.reliefCapped,
+    maxPossibleExaggeration: terrain.maxPossibleExaggeration,
+    effectiveExaggeration: terrain.effectiveExaggeration,
+    sourceName: terrain.sourceName,
     minElevM: terrain.minElevM,
     maxElevM: terrain.maxElevM,
     reliefM: terrain.reliefM,
@@ -281,8 +284,9 @@ function buildPreviewGeometry(
   const halfW = printWidthMm * 0.5;
   const halfD = printDepthMm * 0.5;
 
-  const isWood = materialMode !== 'topo';
+  const isWood = materialMode !== 'topo' && materialMode !== 'neutral';
   const woodPalette = isWood ? WOOD_PALETTES[materialMode] : null;
+  const isNeutral = materialMode === 'neutral';
 
   // Smooth normals for top surface
   const topCount = rows * cols;
@@ -346,17 +350,31 @@ function buildPreviewGeometry(
 
     if (woodPalette) {
       [r, g, b] = sampleWoodGrain(px, py, pz, woodPalette);
-      // Slight subtle darkening in deep valleys / flattened water (natural wood shadow, no epoxy!)
       if (waterMask[i] === 1) {
         r *= 0.88;
         g *= 0.88;
         b *= 0.88;
       }
-      // Subtle sheen distinction on flat machined top frame rim
       if (frameMask[i] > 0.5) {
         r = Math.min(1, r * 1.04);
         g = Math.min(1, g * 1.04);
         b = Math.min(1, b * 1.04);
+      }
+    } else if (isNeutral) {
+      // Grain-free architectural neutral matte stone so contours, ridges, and grooves stand out crisply
+      if (frameMask[i] > 0.5) {
+        r = 0.80;
+        g = 0.79;
+        b = 0.77;
+      } else if (waterMask[i] === 1) {
+        r = 0.75;
+        g = 0.77;
+        b = 0.79;
+      } else {
+        const shade = 0.79 + elevNorm[i] * 0.14;
+        r = shade;
+        g = shade * 0.995;
+        b = shade * 0.98;
       }
     } else {
       if (frameMask[i] > 0.5) {
@@ -375,30 +393,35 @@ function buildPreviewGeometry(
     // Subtle contour shading
     const cm = contourMask[i];
     if (cm > 0.05) {
-      const dark = 1 - cm * 0.14;
+      const dark = 1 - cm * (isNeutral ? 0.22 : 0.14);
       r *= dark;
       g *= dark;
       b *= dark;
     }
 
-    // Visual emphasis on GPX track (natural carved wood shadow for V-groove, crisp accent on topo/ridge)
+    // Visual emphasis on GPX track
     const gm = gpxMask[i];
     if (gm > 0.04) {
       if (woodPalette) {
         if (gpxStyle === 'v-groove') {
-          // Carved V-groove reads naturally darker inside the wood channel
           const mult = 1 - gm * (1 - woodPalette.grooveDarken);
           r *= mult;
           g *= mult;
           b *= mult;
         } else {
-          // Subtle warm tone shift on raised wood ridge so customer sees the route clearly
           const mix = Math.min(0.65, gm * 0.65);
           const mult = woodPalette.ridgeLift;
           r = Math.min(1, r * (1 - mix) + r * mult * mix);
           g = Math.min(1, g * (1 - mix) + g * mult * mix);
           b = Math.min(1, b * (1 - mix) + b * mult * mix);
         }
+      } else if (isNeutral) {
+        const tIdx = gpxTrackIdx[i];
+        const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
+        const mix = gpxStyle === 'v-groove' ? Math.min(0.85, gm * 0.95) : Math.min(0.9, gm * 1.0);
+        r = r * (1 - mix) + tr * mix;
+        g = g * (1 - mix) + tg * mix;
+        b = b * (1 - mix) + tb * mix;
       } else {
         const tIdx = gpxTrackIdx[i];
         const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
@@ -498,6 +521,10 @@ function buildPreviewGeometry(
           colOut[outBase + v * 3] = wr * woodPalette.wallTint;
           colOut[outBase + v * 3 + 1] = wg * woodPalette.wallTint;
           colOut[outBase + v * 3 + 2] = wb * woodPalette.wallTint;
+        } else if (isNeutral) {
+          colOut[outBase + v * 3] = 0.72;
+          colOut[outBase + v * 3 + 1] = 0.71;
+          colOut[outBase + v * 3 + 2] = 0.69;
         } else {
           colOut[outBase + v * 3] = 0.27;
           colOut[outBase + v * 3 + 1] = 0.29;

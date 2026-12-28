@@ -19,11 +19,12 @@ interface Preview3DPaneProps {
 }
 
 const MATERIAL_OPTIONS: Array<{ id: PreviewMaterialMode; label: string; shopOnly?: boolean }> = [
+  { id: 'neutral', label: 'Neutral' },
   { id: 'walnut', label: 'Walnut' },
   { id: 'maple', label: 'Maple' },
   { id: 'cherry', label: 'Cherry' },
   { id: 'oak', label: 'Oak' },
-  { id: 'topo', label: 'Topo' },
+  { id: 'topo', label: 'Topo', shopOnly: true },
 ];
 
 export function Preview3DPane({
@@ -236,11 +237,11 @@ export function Preview3DPane({
 
     if (!geometry) return;
 
-    const isWood = materialMode !== 'topo';
+    const isWood = materialMode !== 'topo' && materialMode !== 'neutral';
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: isWood ? 0.72 : 0.78,
-      metalness: 0.03,
+      roughness: materialMode === 'neutral' ? 0.86 : isWood ? 0.72 : 0.78,
+      metalness: 0.02,
       flatShading: false,
     });
 
@@ -289,7 +290,15 @@ export function Preview3DPane({
   const visibleMaterials =
     appMode === 'shop'
       ? MATERIAL_OPTIONS
-      : MATERIAL_OPTIONS.filter((m) => m.id !== 'topo');
+      : MATERIAL_OPTIONS.filter((m) => !m.shopOnly);
+
+  const shortSource = stats?.sourceName
+    ? stats.sourceName.includes('NRCan')
+      ? 'CA 1m LiDAR'
+      : stats.sourceName.includes('USGS')
+        ? 'US 1m/10m LiDAR'
+        : 'Global 30m'
+    : null;
 
   return (
     <section
@@ -303,7 +312,7 @@ export function Preview3DPane({
         </div>
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <div className="floating-group" role="radiogroup" aria-label="Wood preview finish">
+          <div className="floating-group" role="radiogroup" aria-label="Preview finish">
             {visibleMaterials.map((item) => (
               <button
                 key={item.id}
@@ -372,12 +381,16 @@ export function Preview3DPane({
         <div className="pane-hud-bottom">
           <div className="hud-pill">
             <span>
-              Stock: <strong>{stats.printWidthMm.toFixed(0)}×{stats.printDepthMm.toFixed(0)} mm</strong>
+              <strong>{stats.printWidthMm.toFixed(0)}×{stats.printDepthMm.toFixed(0)} mm</strong>
             </span>
             <span>
               Relief: <strong>{stats.actualReliefMm.toFixed(1)}</strong>/{maxReliefMm} mm
             </span>
-            <span>1:{stats.scaleDenominator.toLocaleString()}</span>
+            {shortSource && (
+              <span title={stats.sourceName} style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>
+                {shortSource}
+              </span>
+            )}
           </div>
 
           <div className="hud-pill preview-hint-pill">

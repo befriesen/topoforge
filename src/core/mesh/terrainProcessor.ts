@@ -8,6 +8,9 @@ export interface ProcessedTerrain {
   maxHeightMm: number;
   actualReliefMm: number;
   reliefCapped: boolean;
+  maxPossibleExaggeration: number;
+  effectiveExaggeration: number;
+  sourceName: string;
   minElevM: number;
   maxElevM: number;
   reliefM: number;
@@ -214,21 +217,9 @@ export function processTerrain(
 
   const reliefM = Math.max(0, maxElevM - minElevM);
   const elevNorm = new Float32Array(count);
-  const rawTerrainMm = new Float32Array(count);
   const waterDrop = settings.flattenWater ? Math.max(0, settings.waterDropMm) : 0;
 
-  let rawMaxTerrainMm = 0;
-  for (let i = 0; i < count; i++) {
-    const rel = Math.max(0, elev[i] - minElevM);
-    elevNorm[i] = reliefM > 1e-4 ? Math.min(1, rel / reliefM) : 0;
-    const h = rel * mmPerMeter * settings.verticalExaggeration + (waterMask[i] === 1 ? 0 : waterDrop);
-    rawTerrainMm[i] = h;
-    if (frameMask[i] < 0.05 && h > rawMaxTerrainMm) {
-      rawMaxTerrainMm = h;
-    }
-  }
-
-  // 4. Enforce strict CNC max relief cap (e.g. 15.5 mm)
+  // 4. Compute exact max possible vertical exaggeration for maxReliefMm cap
   const maxReliefCap = Math.max(1, settings.maxReliefMm);
   const visibleTracks = tracks.filter((t) => t.visible);
   const hasRaisedGpx =
@@ -236,18 +227,25 @@ export function processTerrain(
   const raisedAllowance =
     (hasRaisedGpx ? Math.min(settings.gpxDepthMm, maxReliefCap * 0.35) : 0) +
     (settings.contourLines ? Math.min(settings.contourHeightMm, maxReliefCap * 0.15) : 0);
-  const terrainCapMm = Math.max(1, maxReliefCap - raisedAllowance);
+  const terrainBudgetMm = Math.max(0.5, maxReliefCap - raisedAllowance - waterDrop);
 
-  let reliefCapped = false;
-  let reliefScale = 1;
-  if (rawMaxTerrainMm > terrainCapMm) {
-    reliefScale = terrainCapMm / rawMaxTerrainMm;
-    reliefCapped = true;
-  }
+  const reliefAt1xMm = reliefM * mmPerMeter;
+  const rawMaxExag = reliefAt1xMm > 1e-4 ? terrainBudgetMm / reliefAt1xMm : 8.0;
+  // Round down to nearest 0.01x so ultra-steep peaks fit smoothly inside maxReliefMm without flat-clipping
+  const maxPossibleExaggeration = Math.max(
+    0.1,
+    Math.min(8.0, Math.floor(rawMaxExag * 100) / 100)
+  );
+  const effectiveExaggeration = Math.min(settings.verticalExaggeration, maxPossibleExaggeration);
+  const reliefCapped = settings.verticalExaggeration >= maxPossibleExaggeration - 1e-6;
 
   const heightsMm = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    heightsMm[i] = settings.baseThicknessMm + rawTerrainMm[i] * reliefScale;
+    const rel = Math.max(0, elev[i] - minElevM);
+    elevNorm[i] = reliefM > 1e-4 ? Math.min(1, rel / reliefM) : 0;
+    const terrainMm =
+      rel * mmPerMeter * effectiveExaggeration + (waterMask[i] === 1 ? 0 : waterDrop);
+    heightsMm[i] = settings.baseThicknessMm + terrainMm;
   }
 
   // 5. Optional raised topographic contour lines (inside inner window only)
@@ -426,6 +424,9 @@ export function processTerrain(
     maxHeightMm,
     actualReliefMm,
     reliefCapped,
+    maxPossibleExaggeration,
+    effectiveExaggeration,
+    sourceName: grid.sourceName,
     minElevM,
     maxElevM,
     reliefM,

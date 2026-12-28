@@ -24,6 +24,7 @@ import { boundsDimensionsMeters, formatDistance } from '../core/geo';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import type {
   AppMode,
+  ElevationSourcePreference,
   GeoBounds,
   GpxTrack,
   MeshStats,
@@ -36,6 +37,7 @@ interface ControlSidebarProps {
   bounds: GeoBounds;
   settings: ModelSettings;
   woodSpecies: WoodSpeciesId;
+  elevationPref: ElevationSourcePreference;
   tracks: GpxTrack[];
   stats: MeshStats | null;
   gpxError: string | null;
@@ -43,6 +45,7 @@ interface ControlSidebarProps {
   activeOrderId: string | null;
   onSettingsChange: (patch: Partial<ModelSettings>) => void;
   onWoodSpeciesChange: (species: WoodSpeciesId) => void;
+  onElevationPrefChange: (pref: ElevationSourcePreference) => void;
   onToggleLockSquare: (locked: boolean) => void;
   onAutoFrameGpx: (trackId?: string) => void;
   onUploadGpxFiles: (files: FileList | File[]) => void;
@@ -67,6 +70,7 @@ export function ControlSidebar({
   bounds,
   settings,
   woodSpecies,
+  elevationPref,
   tracks,
   stats,
   gpxError,
@@ -74,6 +78,7 @@ export function ControlSidebar({
   activeOrderId,
   onSettingsChange,
   onWoodSpeciesChange,
+  onElevationPrefChange,
   onToggleLockSquare,
   onAutoFrameGpx,
   onUploadGpxFiles,
@@ -444,18 +449,25 @@ export function ControlSidebar({
                     Vertical Exaggeration
                   </label>
                   <span className="field-value">
-                    {settings.verticalExaggeration.toFixed(2)}×
-                    {stats?.reliefCapped ? ' (capped)' : ''}
+                    {(stats
+                      ? stats.effectiveExaggeration
+                      : settings.verticalExaggeration
+                    ).toFixed(2)}×
+                    {stats?.reliefCapped ? ' (max)' : ''}
                   </span>
                 </div>
                 <input
                   id="slider-exaggeration"
                   type="range"
                   className="studio-slider"
-                  min={0.5}
-                  max={5}
-                  step={0.1}
-                  value={settings.verticalExaggeration}
+                  min={stats ? Math.min(0.5, Math.max(0.1, Number((stats.maxPossibleExaggeration * 0.5).toFixed(2)))) : 0.5}
+                  max={stats ? stats.maxPossibleExaggeration : 5}
+                  step={0.01}
+                  value={
+                    stats
+                      ? Math.min(settings.verticalExaggeration, stats.maxPossibleExaggeration)
+                      : settings.verticalExaggeration
+                  }
                   onChange={(e) =>
                     onSettingsChange({ verticalExaggeration: Number(e.target.value) })
                   }
@@ -463,7 +475,7 @@ export function ControlSidebar({
                 {stats && (
                   <p className="field-hint">
                     Carved relief: <strong>{stats.actualReliefMm.toFixed(1)} mm</strong> of{' '}
-                    {settings.maxReliefMm} mm max depth
+                    {settings.maxReliefMm} mm max (up to {stats.maxPossibleExaggeration.toFixed(2)}×)
                   </p>
                 )}
               </div>
@@ -609,6 +621,29 @@ export function ControlSidebar({
 
             {openSections.cncShop && (
               <div className="section-body">
+                <div className="field-row">
+                  <span className="field-label">Elevation Data Source</span>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      id="elev-source-auto"
+                      className={`secondary-btn ${elevationPref === 'auto' ? 'active' : ''}`}
+                      onClick={() => onElevationPrefChange('auto')}
+                    >
+                      Auto 1m LiDAR
+                    </button>
+                    <button
+                      type="button"
+                      id="elev-source-terrarium"
+                      className={`secondary-btn ${elevationPref === 'terrarium' ? 'active' : ''}`}
+                      onClick={() => onElevationPrefChange('terrarium')}
+                    >
+                      Global 30m
+                    </button>
+                  </div>
+                  {stats && <p className="field-hint">Active: {stats.sourceName}</p>}
+                </div>
+
                 <div className="btn-row">
                   <button
                     type="button"
