@@ -5,7 +5,7 @@
 {$ETSY_DOMAIN} {
 	encode gzip zstd
 
-	@allowed_api path /api/designs /api/health
+	@allowed_api path /api/designs /api/etsy-config /api/health
 	handle @allowed_api {
 		reverse_proxy topoforge:3000
 	}

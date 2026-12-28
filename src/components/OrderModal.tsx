@@ -4,6 +4,7 @@ import {
   ClipboardCheck,
   Copy,
   CreditCard,
+  ExternalLink,
   FileDown,
   Link2,
   Loader2,
@@ -31,6 +32,7 @@ interface OrderModalProps {
   tracks: GpxTrack[];
   stats: MeshStats | null;
   storeConfig: StoreConfig | null;
+  etsyListingUrl?: string;
   previewDataUrl?: string;
   submittedOrder: CustomerOrder | null;
   submitting: boolean;
@@ -59,6 +61,7 @@ export function OrderModal({
   tracks,
   stats,
   storeConfig,
+  etsyListingUrl,
   previewDataUrl,
   submittedOrder,
   submitting,
@@ -221,6 +224,18 @@ export function OrderModal({
             )}
 
             <div className="btn-row">
+              {IS_ETSY_SITE && etsyListingUrl && (
+                <a
+                  href={etsyListingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="primary-btn"
+                  style={{ height: 36, textDecoration: 'none', gridColumn: 'span 2' }}
+                >
+                  <ExternalLink size={14} />
+                  <span>Return to Etsy Listing</span>
+                </a>
+              )}
               {!IS_ETSY_SITE && !IS_DIRECT_SITE && (
                 <button
                   type="button"
@@ -236,7 +251,10 @@ export function OrderModal({
               <button
                 type="button"
                 className="secondary-btn"
-                style={{ height: 36, gridColumn: IS_ETSY_SITE || IS_DIRECT_SITE ? 'span 2' : undefined }}
+                style={{
+                  height: 36,
+                  gridColumn: IS_ETSY_SITE || IS_DIRECT_SITE ? 'span 2' : undefined,
+                }}
                 onClick={handleCopyShareLink}
               >
                 <Link2 size={14} />

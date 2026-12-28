@@ -20,11 +20,29 @@ import {
   updateOrder,
 } from './db.ts';
 
+import {
+  isEmailConfigured,
+  notifyShopOfOrder,
+  sendCustomerOrderConfirmation,
+} from './email.ts';
+
 const PORT = Number(process.env.PORT || 3000);
+const BRAND_NAME = process.env.BRAND_NAME || 'TopoForge';
+const ETSY_LISTING_URL = process.env.ETSY_LISTING_URL?.trim() || '';
+const NOTIFY_ON_ETSY_DESIGN = process.env.NOTIFY_ON_ETSY_DESIGN === 'true';
 const FIXED_PRICE_CENTS = Number(process.env.FIXED_PRICE_CENTS || 14500);
 const CURRENCY = (process.env.CURRENCY || 'CAD').toUpperCase();
 const SHIPPING_NOTE =
   process.env.SHIPPING_NOTE || 'Hand-carved in Canada · Ships in 5–7 business days';
+const SHIPPING_CA_CENTS =
+  process.env.SHIPPING_CA_CENTS !== undefined && process.env.SHIPPING_CA_CENTS !== ''
+    ? Number(process.env.SHIPPING_CA_CENTS)
+    : null;
+const SHIPPING_US_CENTS =
+  process.env.SHIPPING_US_CENTS !== undefined && process.env.SHIPPING_US_CENTS !== ''
+    ? Number(process.env.SHIPPING_US_CENTS)
+    : null;
+const STRIPE_AUTOMATIC_TAX = process.env.STRIPE_AUTOMATIC_TAX === 'true';
 
 const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
 const stripe = stripeKey ? new Stripe(stripeKey) : null;
@@ -83,7 +101,7 @@ app.post(
       if (orderId) {
         const details = session.customer_details;
         const addr = details?.address;
-        updateOrder(orderId, {
+        const updated = updateOrder(orderId, {
           status: 'paid',
           stripeSessionId: session.id,
           customerEmail: details?.email || undefined,
@@ -99,6 +117,10 @@ app.post(
               }
             : undefined,
         });
+        if (updated) {
+          void notifyShopOfOrder(updated);
+          void sendCustomerOrderConfirmation(updated);
+        }
       }
     }
 
@@ -114,15 +136,22 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     stripeConfigured: Boolean(stripe),
+    emailConfigured: isEmailConfigured(),
     currency: CURRENCY,
   });
 });
 
 // ==================== ETSY DESIGN CODE ENDPOINT (NO PAYMENT / NO PRICING) ====================
+app.get('/api/etsy-config', (_req, res) => {
+  res.json({
+    etsyListingUrl: ETSY_LISTING_URL,
+    brandName: BRAND_NAME,
+  });
+});
+
 app.post('/api/designs', rateLimit(20), (req, res) => {
   const body = req.body as Partial<StoredOrderRecord> & { honeypot?: string };
   if (body.honeypot && String(body.honeypot).trim() !== '') {
-    // Silently pretend success for bots
     res.json({ id: 'TF-0000', createdAt: new Date().toISOString() });
     return;
   }
@@ -157,6 +186,9 @@ app.post('/api/designs', rateLimit(20), (req, res) => {
   };
 
   insertOrder(record);
+  if (NOTIFY_ON_ETSY_DESIGN) {
+    void notifyShopOfOrder(record);
+  }
   res.status(201).json({ id: record.id, createdAt: record.createdAt });
 });
 
@@ -228,12 +260,42 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
         framed ? 'Black Shadowbox Frame' : 'Unframed'
       }`;
 
+      const shippingOptions: Stripe.Checkout.SessionCreateParams.ShippingOption[] = [];
+      if (SHIPPING_CA_CENTS !== null && Number.isFinite(SHIPPING_CA_CENTS)) {
+        shippingOptions.push({
+          shipping_rate_data: {
+            type: 'fixed_amount',
+            fixed_amount: { amount: Math.max(0, SHIPPING_CA_CENTS), currency: CURRENCY.toLowerCase() },
+            display_name: SHIPPING_CA_CENTS === 0 ? 'Free Tracked Shipping (Canada)' : 'Canada Tracked Shipping',
+            delivery_estimate: {
+              minimum: { unit: 'business_day', value: 5 },
+              maximum: { unit: 'business_day', value: 9 },
+            },
+          },
+        });
+      }
+      if (SHIPPING_US_CENTS !== null && Number.isFinite(SHIPPING_US_CENTS)) {
+        shippingOptions.push({
+          shipping_rate_data: {
+            type: 'fixed_amount',
+            fixed_amount: { amount: Math.max(0, SHIPPING_US_CENTS), currency: CURRENCY.toLowerCase() },
+            display_name: SHIPPING_US_CENTS === 0 ? 'Free Tracked Shipping (US)' : 'US Tracked Shipping',
+            delivery_estimate: {
+              minimum: { unit: 'business_day', value: 7 },
+              maximum: { unit: 'business_day', value: 12 },
+            },
+          },
+        });
+      }
+
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
         customer_email: record.customerEmail,
         shipping_address_collection: {
           allowed_countries: ['CA', 'US'],
         },
+        ...(shippingOptions.length > 0 ? { shipping_options: shippingOptions } : {}),
+        ...(STRIPE_AUTOMATIC_TAX ? { automatic_tax: { enabled: true } } : {}),
         line_items: [
           {
             quantity: 1,
@@ -266,6 +328,8 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
   }
 
   // Test/Demo fallback when STRIPE_SECRET_KEY is not yet set in .env
+  void notifyShopOfOrder(record);
+  void sendCustomerOrderConfirmation(record);
   res.status(201).json({ orderId, checkoutUrl: null, stripeLive: false });
 });
 

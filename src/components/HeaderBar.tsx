@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
-import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import { BRAND_NAME, IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
 import type { AppMode, FamousPlace, GeoBounds, MeshStats, StoreConfig, ViewMode } from '../core/types';
 
 interface NominatimResult {
@@ -178,7 +178,7 @@ export function HeaderBar({
         </div>
         <div>
           <h1 className="brand-title">
-            TopoForge
+            {BRAND_NAME}
             {appMode === 'shop' && <span className="shop-mode-pill">SHOP</span>}
           </h1>
           <span className="brand-subtitle">Custom Carved Wood Maps</span>

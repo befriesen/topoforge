@@ -18,6 +18,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 COPY server ./server
+COPY scripts ./scripts
 COPY --from=builder /app/dist-etsy ./dist-etsy
 COPY --from=builder /app/dist-direct ./dist-direct
 COPY --from=builder /app/dist-admin ./dist-admin

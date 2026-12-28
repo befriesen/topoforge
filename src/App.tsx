@@ -15,6 +15,7 @@ import {
   adminListOrders,
   adminLogout,
   adminUpdateOrder,
+  fetchEtsyConfig,
   fetchPublicOrderStatus,
   fetchStoreConfig,
   submitDirectCheckout,
@@ -131,6 +132,8 @@ export function App() {
 
   // Direct storefront config & Stripe return banner
   const [storeConfig, setStoreConfig] = useState<StoreConfig | null>(null);
+  const [etsyListingUrl, setEtsyListingUrl] = useState<string>('');
+  const [showEtsyGuide, setShowEtsyGuide] = useState<boolean>(IS_ETSY_SITE);
   const [returnBanner, setReturnBanner] = useState<{
     orderId: string;
     paid: boolean;
@@ -182,6 +185,16 @@ export function App() {
       .catch(() => setAdminAuthenticated(false))
       .finally(() => setAdminChecking(false));
   }, [refreshAdminOrders]);
+
+  // Fetch optional Etsy listing return link on Etsy build
+  useEffect(() => {
+    if (!IS_ETSY_SITE) return;
+    fetchEtsyConfig()
+      .then((cfg) => {
+        if (cfg.etsyListingUrl) setEtsyListingUrl(cfg.etsyListingUrl);
+      })
+      .catch(() => {});
+  }, []);
 
   // Fetch fixed price & shipping note on Direct Storefront build (NEVER called on Etsy build!)
   useEffect(() => {
@@ -795,6 +808,24 @@ export function App() {
         onExitShop={() => void handleExitShop()}
       />
 
+      {IS_ETSY_SITE && showEtsyGuide && (
+        <div className="return-banner" style={{ background: '#f7f5ef', color: 'var(--text-secondary)' }}>
+          <span>
+            <strong>How it works:</strong> 1. Frame your peak or upload a GPX route → 2. Choose wood
+            &amp; shadowbox frame → 3. Click <strong>Get Etsy Code</strong> and paste your{' '}
+            <code>TF-XXXX</code> code into Etsy Personalization.
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShowEtsyGuide(false)}
+            aria-label="Dismiss guide"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {returnBanner && (
         <div className={`return-banner ${returnBanner.paid ? 'paid' : 'canceled'}`} role="status">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -917,6 +948,7 @@ export function App() {
         tracks={tracks}
         stats={solidModel?.stats ?? null}
         storeConfig={storeConfig}
+        etsyListingUrl={etsyListingUrl}
         previewDataUrl={pendingSnapshot}
         submittedOrder={submittedOrder}
         submitting={submittingOrder}

@@ -27,6 +27,10 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // ==================== ETSY DESIGN CODE API ====================
+export async function fetchEtsyConfig(): Promise<{ etsyListingUrl: string; brandName: string }> {
+  return apiJson('/api/etsy-config');
+}
+
 export async function submitEtsyDesign(payload: {
   customerName?: string;
   engravingText?: string;

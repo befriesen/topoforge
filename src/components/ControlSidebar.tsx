@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
-import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import { IS_DIRECT_SITE, IS_ETSY_SITE, IS_STATIC_SITE } from '../core/siteMode';
 import type {
   AppMode,
   ElevationSourcePreference,
@@ -428,29 +428,31 @@ export function ControlSidebar({
 
           {openSections.relief && (
             <div className="section-body">
-              <div className="field-row">
-                <div className="field-label-row">
-                  <span className="field-label">Elevation Data Source</span>
-                  <span className="field-value">
-                    {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
-                  </span>
+              {(appMode === 'shop' || IS_STATIC_SITE) && (
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <span className="field-label">Elevation Data Source</span>
+                    <span className="field-value">
+                      {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
+                    </span>
+                  </div>
+                  <div className="chip-row" role="radiogroup" aria-label="Elevation data source">
+                    {DATA_SOURCE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        id={`elev-source-${opt.id}`}
+                        className={`chip-btn ${elevationPref === opt.id ? 'active' : ''}`}
+                        style={{ flex: 1, textAlign: 'center', padding: '5px 6px' }}
+                        onClick={() => onElevationPrefChange(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {stats && <p className="field-hint">Active: {stats.sourceName}</p>}
                 </div>
-                <div className="chip-row" role="radiogroup" aria-label="Elevation data source">
-                  {DATA_SOURCE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      id={`elev-source-${opt.id}`}
-                      className={`chip-btn ${elevationPref === opt.id ? 'active' : ''}`}
-                      style={{ flex: 1, textAlign: 'center', padding: '5px 6px' }}
-                      onClick={() => onElevationPrefChange(opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {stats && <p className="field-hint">Active: {stats.sourceName}</p>}
-              </div>
+              )}
 
               <div className="field-label-row">
                 <span className="field-label">Selected Area</span>

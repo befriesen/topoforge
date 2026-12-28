@@ -4,8 +4,8 @@ This repository is pre-configured with a **3-way split architecture** backed by 
 
 | Subdomain | Build | Purpose | Isolated Security |
 | :--- | :--- | :--- | :--- |
-| `design.yourdomain.com` | `dist-etsy` | **Etsy Design Companion** — generates short `TF-XXXX` codes to paste into Etsy's Personalization box | Zero pricing, zero checkout, zero STL code, zero admin APIs |
-| `shop.yourdomain.com` | `dist-direct` | **Direct Storefront** — fixed-price Stripe Checkout (CAD/USD + shipping address) | Zero STL code, zero admin APIs |
+| `design.yourdomain.com` | `dist-etsy` | **Etsy Design Companion** — generates short `TF-XXXX` codes to paste into Etsy's Personalization box (+ optional Return to Etsy button) | Zero pricing, zero checkout, zero STL code, zero admin APIs |
+| `shop.yourdomain.com` | `dist-direct` | **Direct Storefront** — fixed-price Stripe Checkout (CAD/USD + CA/US shipping + optional Stripe Tax + confirmation emails) | Zero STL code, zero admin APIs |
 | `admin.yourdomain.com` | `dist-admin` | **Private Workshop Admin** — look up `TF-XXXX` & `ORD-XXXX`, load exact map/GPX, export `400×400` STL + Job Sheet | HttpOnly signed session cookie login |
 
 ---
@@ -29,10 +29,10 @@ nano .env
 ```
 
 Fill in:
-- `ETSY_DOMAIN`, `DIRECT_DOMAIN`, `ADMIN_DOMAIN`, and `DIRECT_PUBLIC_URL`
+- `BRAND_NAME`, `ETSY_DOMAIN`, `DIRECT_DOMAIN`, `ADMIN_DOMAIN`, `DIRECT_PUBLIC_URL`, `ADMIN_PUBLIC_URL`, and `ETSY_LISTING_URL`
 - `ADMIN_PASSWORD` and a random `SESSION_SECRET` (`openssl rand -hex 32`)
-- `FIXED_PRICE_CENTS` (e.g. `14500` for `$145 CAD`)
-- `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (optional initially — leave blank to test in demo mode first)
+- `FIXED_PRICE_CENTS`, `SHIPPING_CA_CENTS`, `SHIPPING_US_CENTS`, and `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`
+- Email alerts: set `SHOP_NOTIFY_EMAIL` + `EMAIL_FROM`, plus either `RESEND_API_KEY` or your Hostinger `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS`.
 
 ## 3. Launch with One Command
 
@@ -53,9 +53,15 @@ In your Stripe Dashboard → **Developers → Webhooks → Add endpoint**:
 docker compose restart topoforge
 ```
 
-## 5. Backups & Updates
+## 5. Automated Daily SQLite Backups
 
-All orders and embedded GPX tracks are stored in a single SQLite file inside the `topoforge_data` Docker volume (`/app/data/topoforge.db`). To update after pushing new code:
+All Etsy Design Codes, GPX tracks, and Direct orders live in `/app/data/topoforge.db`. Add a 1-line daily cron job (`crontab -e`) on your Hostinger VPS to take a safe online WAL backup every night at 3:00 AM (automatically keeping 30 days of snapshots in `/app/data/backups/`):
+
+```cron
+0 3 * * * cd /root/topoforge && docker compose exec -T topoforge node scripts/backup-db.mjs >> /var/log/topoforge-backup.log 2>&1
+```
+
+## 6. Updating Later
 
 ```bash
 git pull && docker compose up -d --build

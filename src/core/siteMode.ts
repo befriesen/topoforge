@@ -16,3 +16,6 @@ export const IS_ADMIN_SITE = SITE_MODE === 'admin';
 
 /** True on standalone static preview builds (e.g., GitHub Pages) */
 export const IS_STATIC_SITE = SITE_MODE === 'static';
+
+/** Customizable storefront brand name (override via VITE_BRAND_NAME) */
+export const BRAND_NAME = (import.meta.env.VITE_BRAND_NAME as string | undefined) || 'TopoForge';
