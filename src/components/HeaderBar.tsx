@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Box,
+  Check,
   Columns2,
   Download,
+  Image as ImageIcon,
+  Link2,
   Loader2,
+  LogOut,
   Map as MapIcon,
   MapPin,
   Mountain,
   Package,
   Search,
   Send,
-  User,
-  Wrench,
   X,
 } from 'lucide-react';
 import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
@@ -32,12 +34,14 @@ interface HeaderBarProps {
   lockSquare: boolean;
   canAct: boolean;
   orderCount: number;
-  onAppModeChange: (mode: AppMode) => void;
   onViewModeChange: (mode: ViewMode) => void;
   onSelectLocation: (bounds: GeoBounds, label: string) => void;
+  onOpenExamplePhoto: () => void;
+  onCopyShareLink: () => void;
   onOpenOrderModal: () => void;
   onOpenOrdersDrawer: () => void;
   onDownloadStl: () => void;
+  onExitShop: () => void;
 }
 
 export function HeaderBar({
@@ -47,17 +51,20 @@ export function HeaderBar({
   lockSquare,
   canAct,
   orderCount,
-  onAppModeChange,
   onViewModeChange,
   onSelectLocation,
+  onOpenExamplePhoto,
+  onCopyShareLink,
   onOpenOrderModal,
   onOpenOrdersDrawer,
   onDownloadStl,
+  onExitShop,
 }: HeaderBarProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<NominatimResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -150,6 +157,12 @@ export function HeaderBar({
     onSelectLocation(place.bounds, place.name);
   };
 
+  const handleShareClick = () => {
+    onCopyShareLink();
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
+
   const sizeMb = stats ? (stats.stlByteSize / (1024 * 1024)).toFixed(1) : null;
 
   return (
@@ -159,7 +172,10 @@ export function HeaderBar({
           <Mountain size={18} strokeWidth={2.2} />
         </div>
         <div>
-          <h1 className="brand-title">TopoForge</h1>
+          <h1 className="brand-title">
+            TopoForge
+            {appMode === 'shop' && <span className="shop-mode-pill">SHOP</span>}
+          </h1>
           <span className="brand-subtitle">Custom Carved Wood Maps</span>
         </div>
       </div>
@@ -249,32 +265,36 @@ export function HeaderBar({
       </div>
 
       <div className="header-actions">
-        {/* Customer vs Shop Mode Switcher */}
-        <div className="segmented-group" role="tablist" aria-label="Interface mode">
-          <button
-            type="button"
-            id="mode-customer"
-            className={`segmented-btn ${appMode === 'customer' ? 'active' : ''}`}
-            onClick={() => onAppModeChange('customer')}
-            title="Customer-facing customizer & order submission"
-          >
-            <User size={13} />
-            Customer
-          </button>
-          <button
-            type="button"
-            id="mode-shop"
-            className={`segmented-btn ${appMode === 'shop' ? 'active' : ''}`}
-            onClick={() => onAppModeChange('shop')}
-            title="Shop CNC settings, order queue & STL export"
-          >
-            <Wrench size={13} />
-            Shop
-          </button>
-        </div>
+        {appMode === 'customer' && (
+          <>
+            <button
+              type="button"
+              id="example-photo-btn"
+              className="secondary-btn desktop-only-btn"
+              style={{ height: 34, padding: '0 10px' }}
+              onClick={onOpenExamplePhoto}
+              title="See a real finished wood carving"
+            >
+              <ImageIcon size={14} />
+              <span>Real Example</span>
+            </button>
 
-        {/* Viewport Switcher */}
-        <div className="segmented-group" role="tablist" aria-label="Workspace view">
+            <button
+              type="button"
+              id="share-link-btn"
+              className="secondary-btn desktop-only-btn"
+              style={{ height: 34, padding: '0 10px' }}
+              onClick={handleShareClick}
+              title="Copy shareable link to this map design"
+            >
+              {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+              <span>{copiedLink ? 'Copied!' : 'Share'}</span>
+            </button>
+          </>
+        )}
+
+        {/* Desktop Viewport Switcher */}
+        <div className="segmented-group desktop-only-group" role="tablist" aria-label="Workspace view">
           <button
             type="button"
             id="view-split"
@@ -325,7 +345,7 @@ export function HeaderBar({
               onClick={onOpenOrdersDrawer}
             >
               <Package size={14} />
-              <span>Orders</span>
+              <span>Orders / Import</span>
               {orderCount > 0 && <span className="section-count-badge">{orderCount}</span>}
             </button>
             <button
@@ -336,8 +356,17 @@ export function HeaderBar({
               onClick={onDownloadStl}
             >
               <Download size={15} />
-              <span>Download STL</span>
+              <span>Export STL</span>
               {sizeMb && <span className="btn-size-badge">{sizeMb} MB</span>}
+            </button>
+            <button
+              type="button"
+              id="exit-shop-btn"
+              className="icon-btn"
+              title="Lock & Exit Shop Mode"
+              onClick={onExitShop}
+            >
+              <LogOut size={16} />
             </button>
           </>
         )}

@@ -456,6 +456,21 @@ export function ControlSidebar({
                 </span>
               </div>
 
+              {dims.widthMeters > 60000 && (
+                <div className="guardrail-hint">
+                  Large region selected ({(dims.widthMeters / 1000).toFixed(0)} km across). Zoom in
+                  for more dramatic mountain detail.
+                </div>
+              )}
+              {dims.widthMeters < 1000 &&
+                stats &&
+                !stats.sourceName.includes('LiDAR') && (
+                  <div className="guardrail-hint">
+                    Very tight area on 30 m terrain data—features may look smoother than in 1 m
+                    LiDAR regions.
+                  </div>
+                )}
+
               <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-exaggeration" className="field-label">

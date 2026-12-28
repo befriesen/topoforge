@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Box, Grid3X3, Loader2, RotateCcw, Sparkles } from 'lucide-react';
-import type { AppMode, MeshStats, PreviewMaterialMode } from '../core/types';
+import { Box, Grid3X3, Loader2, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import type { AppMode, MeshStats, PreviewMaterialMode, PreviewQuality } from '../core/types';
 
 interface Preview3DPaneProps {
   geometry: THREE.BufferGeometry | null;
@@ -11,11 +11,13 @@ interface Preview3DPaneProps {
   appMode: AppMode;
   maxReliefMm: number;
   shadowboxFrame: boolean;
+  previewQuality: PreviewQuality;
   loading: boolean;
   statusMessage: string;
   error: string | null;
   visible: boolean;
   onMaterialModeChange: (mode: PreviewMaterialMode) => void;
+  onPreviewQualityChange: (quality: PreviewQuality) => void;
   onRegisterSnapshotCapture: (fn: (() => string | undefined) | null) => void;
 }
 
@@ -166,11 +168,13 @@ export function Preview3DPane({
   appMode,
   maxReliefMm,
   shadowboxFrame,
+  previewQuality,
   loading,
   statusMessage,
   error,
   visible,
   onMaterialModeChange,
+  onPreviewQualityChange,
   onRegisterSnapshotCapture,
 }: Preview3DPaneProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -484,7 +488,30 @@ export function Preview3DPane({
           <span>3D Preview</span>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="floating-group" role="radiogroup" aria-label="3D preview resolution">
+            <button
+              type="button"
+              id="quality-fast"
+              className={`floating-btn ${previewQuality === 'fast' ? 'active' : ''}`}
+              onClick={() => onPreviewQualityChange('fast')}
+              title="Fast 120×120 interactive preview"
+            >
+              <Zap size={12} />
+              Fast
+            </button>
+            <button
+              type="button"
+              id="quality-full"
+              className={`floating-btn ${previewQuality === 'full' ? 'active' : ''}`}
+              onClick={() => onPreviewQualityChange('full')}
+              title="Full-resolution 350×350 detailed preview"
+            >
+              <Sparkles size={12} />
+              Full-Res
+            </button>
+          </div>
+
           <div className="floating-group" role="radiogroup" aria-label="Preview finish">
             {visibleMaterials.map((item) => (
               <button
@@ -508,7 +535,6 @@ export function Preview3DPane({
                 onClick={() => setShowWireframe((v) => !v)}
                 title="Toggle STL mesh wireframe"
               >
-                <Sparkles size={13} />
                 Mesh
               </button>
             )}

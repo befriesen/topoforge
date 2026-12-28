@@ -2,11 +2,18 @@ import * as THREE from 'three';
 import type { GpxTrack, MeshStats, PreviewMaterialMode, WoodSpeciesId } from '../types';
 import type { ProcessedTerrain } from './terrainProcessor';
 
-export interface SolidTerrainModel {
-  /** Strictly watertight indexed Z-up solid mesh in millimeters (ready for binary STL export) */
+export interface SolidMeshRawData {
   stlPositions: Float32Array;
   stlIndices: Uint32Array;
-  /** Three.js preview geometry (non-indexed with crisp side-wall normals & wood/topo vertex colors) */
+  previewPositions: Float32Array;
+  previewNormals: Float32Array;
+  previewColors: Float32Array;
+  stats: MeshStats;
+}
+
+export interface SolidTerrainModel {
+  stlPositions: Float32Array;
+  stlIndices: Uint32Array;
   previewGeometry: THREE.BufferGeometry;
   stats: MeshStats;
 }
@@ -61,25 +68,17 @@ function parseHexRgb(hex: string): [number, number, number] {
   return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
 }
 
-/**
- * Subtle 3D procedural hardwood grain function in stock millimeter space (x, y, z).
- * Because it depends on Z elevation as well as X/Y, carving down through a solid block
- * naturally reveals organic growth-ring contours across mountain slopes.
- */
 function sampleWoodGrain(
   xMm: number,
   yMm: number,
   zMm: number,
   palette: WoodPalette
 ): [number, number, number] {
-  // Slight organic wave along the grain direction (X)
   const warp =
     Math.sin(xMm * 0.045 + yMm * 0.012) * 2.2 +
     Math.sin(xMm * 0.11 - yMm * 0.03) * 0.85;
-  // Concentric growth rings compressed slightly along Z (slab thickness)
   const ringCoord = (yMm * 0.34 + warp) * 0.85 + zMm * 1.15;
   const ringWave = Math.sin(ringCoord * 1.65) * 0.5 + 0.5;
-  // Fine longitudinal wood fiber streaks
   const fiber = Math.sin(yMm * 2.4 + Math.sin(xMm * 0.08) * 3.0) * 0.5 + 0.5;
   const t = Math.pow(ringWave, 1.55) * 0.78 + fiber * 0.22;
 
@@ -90,7 +89,6 @@ function sampleWoodGrain(
   ];
 }
 
-/** Smooth hypsometric topographic color ramp */
 function sampleTopoColor(t: number): [number, number, number] {
   const stops: Array<[number, number, number, number]> = [
     [0.0, 0.34, 0.50, 0.36],
@@ -113,20 +111,17 @@ function sampleTopoColor(t: number): [number, number, number] {
 }
 
 /**
- * Builds a mathematically watertight, closed manifold Z-up solid mesh
- * (top heightfield + 4 perimeter skirt walls + T-junction-free bottom fan)
- * alongside a Three.js BufferGeometry for real-time carved wood or topo preview.
+ * Worker-safe pure typed-array builder for watertight Z-up solid mesh + preview attributes.
  */
-export function buildSolidTerrainModel(
+export function buildSolidMeshRaw(
   terrain: ProcessedTerrain,
   tracks: GpxTrack[],
   materialMode: PreviewMaterialMode
-): SolidTerrainModel {
+): SolidMeshRawData {
   const { cols, rows, printWidthMm, printDepthMm, heightsMm } = terrain;
   const dx = cols > 1 ? printWidthMm / (cols - 1) : printWidthMm;
   const dy = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
 
-  // Ordered CCW perimeter index list (viewed from +Z looking down)
   const perimeterTopIndices: number[] = [];
   for (let c = cols - 1; c >= 1; c--) perimeterTopIndices.push(c);
   for (let r = 0; r < rows - 1; r++) perimeterTopIndices.push(r * cols);
@@ -172,7 +167,6 @@ export function buildSolidTerrainModel(
 
   let triCursor = 0;
 
-  // 1. Top terrain surface (+Z)
   for (let r = 0; r < rows - 1; r++) {
     const rowTop = r * cols;
     const rowBot = (r + 1) * cols;
@@ -192,7 +186,6 @@ export function buildSolidTerrainModel(
     }
   }
 
-  // 2. Perimeter side walls (outward normals)
   for (let k = 0; k < P; k++) {
     const kNext = (k + 1) % P;
     const t0 = perimeterTopIndices[k];
@@ -209,7 +202,6 @@ export function buildSolidTerrainModel(
     stlIndices[triCursor++] = b1;
   }
 
-  // 3. Bottom flat plate fan (-Z, zero T-junctions)
   for (let k = 0; k < P; k++) {
     const kNext = (k + 1) % P;
     const b0 = topVertexCount + k;
@@ -220,7 +212,7 @@ export function buildSolidTerrainModel(
     stlIndices[triCursor++] = b0;
   }
 
-  const previewGeometry = buildPreviewGeometry(
+  const { previewPositions, previewNormals, previewColors } = buildPreviewArrays(
     terrain,
     tracks,
     materialMode,
@@ -255,19 +247,50 @@ export function buildSolidTerrainModel(
   return {
     stlPositions,
     stlIndices,
-    previewGeometry,
+    previewPositions,
+    previewNormals,
+    previewColors,
     stats,
   };
 }
 
-function buildPreviewGeometry(
+/** Wrap raw typed arrays returned by the Web Worker into a Three.js BufferGeometry */
+export function hydrateSolidModel(raw: SolidMeshRawData): SolidTerrainModel {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(raw.previewPositions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(raw.previewNormals, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(raw.previewColors, 3));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  return {
+    stlPositions: raw.stlPositions,
+    stlIndices: raw.stlIndices,
+    previewGeometry: geometry,
+    stats: raw.stats,
+  };
+}
+
+export function buildSolidTerrainModel(
+  terrain: ProcessedTerrain,
+  tracks: GpxTrack[],
+  materialMode: PreviewMaterialMode
+): SolidTerrainModel {
+  return hydrateSolidModel(buildSolidMeshRaw(terrain, tracks, materialMode));
+}
+
+function buildPreviewArrays(
   terrain: ProcessedTerrain,
   tracks: GpxTrack[],
   materialMode: PreviewMaterialMode,
   stlPositions: Float32Array,
   stlIndices: Uint32Array,
   topTriCount: number
-): THREE.BufferGeometry {
+): {
+  previewPositions: Float32Array;
+  previewNormals: Float32Array;
+  previewColors: Float32Array;
+} {
   const {
     cols,
     rows,
@@ -288,7 +311,6 @@ function buildPreviewGeometry(
   const woodPalette = isWood ? WOOD_PALETTES[materialMode] : null;
   const isNeutral = materialMode === 'neutral';
 
-  // Smooth normals for top surface
   const topCount = rows * cols;
   const topNormals = new Float32Array(topCount * 3);
   for (let t = 0; t < topTriCount; t++) {
@@ -361,7 +383,6 @@ function buildPreviewGeometry(
         b = Math.min(1, b * 1.04);
       }
     } else if (isNeutral) {
-      // Grain-free architectural neutral matte stone so contours, ridges, and grooves stand out crisply
       if (frameMask[i] > 0.5) {
         r = 0.80;
         g = 0.79;
@@ -390,7 +411,6 @@ function buildPreviewGeometry(
       }
     }
 
-    // Subtle contour shading
     const cm = contourMask[i];
     if (cm > 0.05) {
       const dark = 1 - cm * (isNeutral ? 0.22 : 0.14);
@@ -399,7 +419,6 @@ function buildPreviewGeometry(
       b *= dark;
     }
 
-    // Visual emphasis on GPX track
     const gm = gpxMask[i];
     if (gm > 0.04) {
       if (woodPalette) {
@@ -416,8 +435,7 @@ function buildPreviewGeometry(
           b = Math.min(1, b * (1 - mix) + b * mult * mix);
         }
       } else if (isNeutral) {
-        // Keep the GPX ridge/groove the exact same neutral material as the terrain
-        // so lighting and geometry alone show the true physical relief
+        // Pure neutral relief: same material as surrounding terrain
       } else {
         const tIdx = gpxTrackIdx[i];
         const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
@@ -434,15 +452,14 @@ function buildPreviewGeometry(
   }
 
   const totalTriCount = stlIndices.length / 3;
-  const posOut = new Float32Array(totalTriCount * 9);
-  const normOut = new Float32Array(totalTriCount * 9);
-  const colOut = new Float32Array(totalTriCount * 9);
+  const previewPositions = new Float32Array(totalTriCount * 9);
+  const previewNormals = new Float32Array(totalTriCount * 9);
+  const previewColors = new Float32Array(totalTriCount * 9);
 
   for (let t = 0; t < totalTriCount; t++) {
     const i0 = stlIndices[t * 3];
     const i1 = stlIndices[t * 3 + 1];
     const i2 = stlIndices[t * 3 + 2];
-
     const outBase = t * 9;
 
     const ax = stlPositions[i0 * 3] - halfW;
@@ -455,36 +472,36 @@ function buildPreviewGeometry(
     const cy = stlPositions[i2 * 3 + 1] - halfD;
     const cz = stlPositions[i2 * 3 + 2];
 
-    posOut[outBase] = ax;
-    posOut[outBase + 1] = ay;
-    posOut[outBase + 2] = az;
-    posOut[outBase + 3] = bx;
-    posOut[outBase + 4] = by;
-    posOut[outBase + 5] = bz;
-    posOut[outBase + 6] = cx;
-    posOut[outBase + 7] = cy;
-    posOut[outBase + 8] = cz;
+    previewPositions[outBase] = ax;
+    previewPositions[outBase + 1] = ay;
+    previewPositions[outBase + 2] = az;
+    previewPositions[outBase + 3] = bx;
+    previewPositions[outBase + 4] = by;
+    previewPositions[outBase + 5] = bz;
+    previewPositions[outBase + 6] = cx;
+    previewPositions[outBase + 7] = cy;
+    previewPositions[outBase + 8] = cz;
 
     if (t < topTriCount) {
-      normOut[outBase] = topNormals[i0 * 3];
-      normOut[outBase + 1] = topNormals[i0 * 3 + 1];
-      normOut[outBase + 2] = topNormals[i0 * 3 + 2];
-      normOut[outBase + 3] = topNormals[i1 * 3];
-      normOut[outBase + 4] = topNormals[i1 * 3 + 1];
-      normOut[outBase + 5] = topNormals[i1 * 3 + 2];
-      normOut[outBase + 6] = topNormals[i2 * 3];
-      normOut[outBase + 7] = topNormals[i2 * 3 + 1];
-      normOut[outBase + 8] = topNormals[i2 * 3 + 2];
+      previewNormals[outBase] = topNormals[i0 * 3];
+      previewNormals[outBase + 1] = topNormals[i0 * 3 + 1];
+      previewNormals[outBase + 2] = topNormals[i0 * 3 + 2];
+      previewNormals[outBase + 3] = topNormals[i1 * 3];
+      previewNormals[outBase + 4] = topNormals[i1 * 3 + 1];
+      previewNormals[outBase + 5] = topNormals[i1 * 3 + 2];
+      previewNormals[outBase + 6] = topNormals[i2 * 3];
+      previewNormals[outBase + 7] = topNormals[i2 * 3 + 1];
+      previewNormals[outBase + 8] = topNormals[i2 * 3 + 2];
 
-      colOut[outBase] = topColors[i0 * 3];
-      colOut[outBase + 1] = topColors[i0 * 3 + 1];
-      colOut[outBase + 2] = topColors[i0 * 3 + 2];
-      colOut[outBase + 3] = topColors[i1 * 3];
-      colOut[outBase + 4] = topColors[i1 * 3 + 1];
-      colOut[outBase + 5] = topColors[i1 * 3 + 2];
-      colOut[outBase + 6] = topColors[i2 * 3];
-      colOut[outBase + 7] = topColors[i2 * 3 + 1];
-      colOut[outBase + 8] = topColors[i2 * 3 + 2];
+      previewColors[outBase] = topColors[i0 * 3];
+      previewColors[outBase + 1] = topColors[i0 * 3 + 1];
+      previewColors[outBase + 2] = topColors[i0 * 3 + 2];
+      previewColors[outBase + 3] = topColors[i1 * 3];
+      previewColors[outBase + 4] = topColors[i1 * 3 + 1];
+      previewColors[outBase + 5] = topColors[i1 * 3 + 2];
+      previewColors[outBase + 6] = topColors[i2 * 3];
+      previewColors[outBase + 7] = topColors[i2 * 3 + 1];
+      previewColors[outBase + 8] = topColors[i2 * 3 + 2];
     } else {
       const e1x = bx - ax;
       const e1y = by - ay;
@@ -502,9 +519,9 @@ function buildPreviewGeometry(
 
       const verts = [i0, i1, i2];
       for (let v = 0; v < 3; v++) {
-        normOut[outBase + v * 3] = nx;
-        normOut[outBase + v * 3 + 1] = ny;
-        normOut[outBase + v * 3 + 2] = nz;
+        previewNormals[outBase + v * 3] = nx;
+        previewNormals[outBase + v * 3 + 1] = ny;
+        previewNormals[outBase + v * 3 + 2] = nz;
 
         if (woodPalette) {
           const vi = verts[v];
@@ -514,27 +531,21 @@ function buildPreviewGeometry(
             stlPositions[vi * 3 + 2],
             woodPalette
           );
-          colOut[outBase + v * 3] = wr * woodPalette.wallTint;
-          colOut[outBase + v * 3 + 1] = wg * woodPalette.wallTint;
-          colOut[outBase + v * 3 + 2] = wb * woodPalette.wallTint;
+          previewColors[outBase + v * 3] = wr * woodPalette.wallTint;
+          previewColors[outBase + v * 3 + 1] = wg * woodPalette.wallTint;
+          previewColors[outBase + v * 3 + 2] = wb * woodPalette.wallTint;
         } else if (isNeutral) {
-          colOut[outBase + v * 3] = 0.72;
-          colOut[outBase + v * 3 + 1] = 0.71;
-          colOut[outBase + v * 3 + 2] = 0.69;
+          previewColors[outBase + v * 3] = 0.72;
+          previewColors[outBase + v * 3 + 1] = 0.71;
+          previewColors[outBase + v * 3 + 2] = 0.69;
         } else {
-          colOut[outBase + v * 3] = 0.27;
-          colOut[outBase + v * 3 + 1] = 0.29;
-          colOut[outBase + v * 3 + 2] = 0.32;
+          previewColors[outBase + v * 3] = 0.27;
+          previewColors[outBase + v * 3 + 1] = 0.29;
+          previewColors[outBase + v * 3 + 2] = 0.32;
         }
       }
     }
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colOut, 3));
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
+  return { previewPositions, previewNormals, previewColors };
 }

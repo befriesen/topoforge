@@ -41,7 +41,11 @@ export interface GpxTrack {
   distanceKm: number;
   elevationGainM: number | null;
   bounds: GeoBounds;
+  /** Original raw GPX XML text so exported customer config files include the full GPX file */
+  rawXml?: string;
 }
+
+export type PreviewQuality = 'fast' | 'full';
 
 export type BasemapId = 'esri-topo' | 'open-topo' | 'osm-street' | 'esri-satellite';
 

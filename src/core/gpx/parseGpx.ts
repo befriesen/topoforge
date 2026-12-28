@@ -124,5 +124,6 @@ export function parseGpxText(xmlText: string, fileName: string, colorIndex?: num
     distanceKm: totalMeters / 1000,
     elevationGainM: hasElev ? Math.round(gainMeters) : null,
     bounds,
+    rawXml: xmlText,
   };
 }

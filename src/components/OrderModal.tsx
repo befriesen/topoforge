@@ -1,6 +1,15 @@
 import { useState } from 'react';
-import { CheckCircle2, ClipboardCheck, Copy, Send, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Copy,
+  FileDown,
+  Link2,
+  Send,
+  X,
+} from 'lucide-react';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
+import { downloadOrderConfig } from '../core/orders/orderConfig';
 import type { CustomerOrder, GpxTrack, MeshStats, ModelSettings, WoodSpeciesId } from '../core/types';
 
 interface OrderModalProps {
@@ -12,6 +21,7 @@ interface OrderModalProps {
   stats: MeshStats | null;
   previewDataUrl?: string;
   submittedOrder: CustomerOrder | null;
+  shareUrl: string;
   onClose: () => void;
   onSubmitOrder: (payload: {
     customerName: string;
@@ -31,6 +41,7 @@ export function OrderModal({
   stats,
   previewDataUrl,
   submittedOrder,
+  shareUrl,
   onClose,
   onSubmitOrder,
 }: OrderModalProps) {
@@ -39,8 +50,10 @@ export function OrderModal({
   const [customerPhone, setCustomerPhone] = useState('');
   const [engravingText, setEngravingText] = useState('');
   const [notes, setNotes] = useState('');
+  const [honeypot, setHoneypot] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   if (!open) return null;
 
@@ -48,6 +61,9 @@ export function OrderModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim() !== '') {
+      return; // silently block bot submission
+    }
     if (!customerName.trim()) {
       setFormError('Please enter your name.');
       return;
@@ -69,10 +85,20 @@ export function OrderModal({
   const handleCopyId = async (orderId: string) => {
     try {
       await navigator.clipboard.writeText(orderId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
     } catch {
-      // ignore clipboard errors
+      // ignore
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // ignore
     }
   };
 
@@ -82,12 +108,12 @@ export function OrderModal({
         <div className="modal-header">
           <div>
             <h2 id="order-modal-title" className="modal-title">
-              {submittedOrder ? 'Order Submitted' : 'Submit Custom Carving Order'}
+              {submittedOrder ? 'Order Config Ready' : 'Submit Custom Carving Order'}
             </h2>
             <p className="modal-subtitle">
               {submittedOrder
-                ? 'Your custom terrain configuration has been saved for the workshop.'
-                : 'Review your custom wood carving details below. Payment will be arranged separately.'}
+                ? 'Your .topoforge.json order config (with all settings & GPX tracks) has been downloaded.'
+                : 'Fixed-price custom wood carving. Payment and shipping/pickup are arranged separately.'}
             </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
@@ -109,15 +135,16 @@ export function OrderModal({
                     style={{ height: 26, padding: '0 8px', fontSize: 11 }}
                     onClick={() => handleCopyId(submittedOrder.id)}
                   >
-                    {copied ? <ClipboardCheck size={12} /> : <Copy size={12} />}
-                    {copied ? 'Copied' : 'Copy ID'}
+                    {copiedId ? <ClipboardCheck size={12} /> : <Copy size={12} />}
+                    {copiedId ? 'Copied' : 'Copy ID'}
                   </button>
                 </div>
                 <p className="field-hint" style={{ marginTop: 6 }}>
-                  We have recorded your exact map bounds, {WOOD_PALETTES[submittedOrder.woodSpecies].label}{' '}
-                  selection, and {submittedOrder.tracks.length} GPX route(s) for{' '}
-                  <strong>{submittedOrder.customerEmail}</strong>. Payment and pickup/shipping will be
-                  handled separately once we confirm your order.
+                  Send the downloaded <strong>.topoforge.json</strong> file to us along with your order
+                  reference. It contains your exact map bounds,{' '}
+                  <strong>{WOOD_PALETTES[submittedOrder.woodSpecies].label}</strong> wood choice,{' '}
+                  {submittedOrder.settings.shadowboxFrame ? 'Black Shadowbox Frame' : 'unframed block'},
+                  and {submittedOrder.tracks.length} embedded GPX route(s).
                 </p>
               </div>
             </div>
@@ -130,14 +157,47 @@ export function OrderModal({
               />
             )}
 
+            <div className="btn-row">
+              <button
+                type="button"
+                id="redownload-config-btn"
+                className="primary-btn"
+                style={{ height: 36 }}
+                onClick={() => downloadOrderConfig(submittedOrder)}
+              >
+                <FileDown size={15} />
+                <span>Download Order Config</span>
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ height: 36 }}
+                onClick={handleCopyShareLink}
+              >
+                <Link2 size={14} />
+                <span>{copiedLink ? 'Link Copied!' : 'Copy Share Link'}</span>
+              </button>
+            </div>
+
             <div className="modal-footer">
-              <button type="button" className="primary-btn" onClick={onClose}>
+              <button type="button" className="secondary-btn" onClick={onClose}>
                 Back to Customizer
               </button>
             </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="modal-body">
+            {/* Hidden anti-spam honeypot */}
+            <input
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+              style={{ position: 'absolute', left: '-9999px', width: 1, height: 1 }}
+            />
+
             <div className="order-summary-card">
               {previewDataUrl && (
                 <img
@@ -150,15 +210,17 @@ export function OrderModal({
                 <div className="order-summary-title">{locationLabel}</div>
                 <div className="order-summary-list">
                   <span>
-                    <strong>Stock:</strong> {settings.outputSizeMm} × {settings.outputSizeMm} mm (max{' '}
-                    {settings.maxReliefMm} mm relief)
+                    <strong>Stock:</strong> {settings.outputSizeMm} × {settings.outputSizeMm} mm solid
+                    hardwood
                   </span>
                   <span>
                     <strong>Wood:</strong> {WOOD_PALETTES[woodSpecies].label}
                   </span>
                   <span>
                     <strong>Frame:</strong>{' '}
-                    {settings.shadowboxFrame ? 'Black Shadowbox Frame (white mat)' : 'Unframed wood block'}
+                    {settings.shadowboxFrame
+                      ? 'Black Shadowbox Frame (white mat)'
+                      : 'Unframed wood block'}
                   </span>
                   <span>
                     <strong>GPX Route:</strong>{' '}
@@ -262,7 +324,7 @@ export function OrderModal({
               </button>
               <button type="submit" id="confirm-submit-order-btn" className="primary-btn">
                 <Send size={14} />
-                <span>Submit Order</span>
+                <span>Generate Order Config</span>
               </button>
             </div>
           </form>
