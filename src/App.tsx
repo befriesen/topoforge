@@ -39,7 +39,8 @@ const INITIAL_SETTINGS: ModelSettings = {
   gpxStyle: 'raised',
   gpxWidthMm: 2.0,
   gpxDepthMm: 1.4,
-  frameEnabled: true,
+  shadowboxFrame: true,
+  frameEnabled: false,
   frameWidthMm: 9,
   frameHeightMm: 15.5,
   flattenWater: false,
@@ -431,6 +432,7 @@ export function App() {
           bounds={liveBounds}
           settings={settings}
           woodSpecies={woodSpecies}
+          materialMode={materialMode}
           elevationPref={elevationPref}
           tracks={tracks}
           stats={solidModel?.stats ?? null}
@@ -439,6 +441,7 @@ export function App() {
           activeOrderId={activeOrderId}
           onSettingsChange={handleSettingsChange}
           onWoodSpeciesChange={handleWoodSpeciesChange}
+          onMaterialModeChange={handleMaterialModeChange}
           onElevationPrefChange={setElevationPref}
           onToggleLockSquare={handleToggleLockSquare}
           onAutoFrameGpx={handleAutoFrameGpx}
@@ -472,6 +475,7 @@ export function App() {
             materialMode={materialMode}
             appMode={appMode}
             maxReliefMm={settings.maxReliefMm}
+            shadowboxFrame={settings.shadowboxFrame}
             loading={isLoading}
             statusMessage={statusMsg}
             error={demError}

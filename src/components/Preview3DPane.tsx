@@ -10,6 +10,7 @@ interface Preview3DPaneProps {
   materialMode: PreviewMaterialMode;
   appMode: AppMode;
   maxReliefMm: number;
+  shadowboxFrame: boolean;
   loading: boolean;
   statusMessage: string;
   error: string | null;
@@ -27,12 +28,144 @@ const MATERIAL_OPTIONS: Array<{ id: PreviewMaterialMode; label: string; shopOnly
   { id: 'topo', label: 'Topo', shopOnly: true },
 ];
 
+/**
+ * Builds a realistic gallery shadowbox display frame (matte black outer frame,
+ * recessed inner spacer walls, crisp matte white backing board, and subtle glass pane)
+ * sized around the carved wood block (e.g. 135×135 mm block inside ~267×267 mm frame).
+ */
+function createShadowboxGroup(
+  blockW: number,
+  blockD: number,
+  blockH: number
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const matMargin = Math.max(40, Math.min(blockW, blockD) * 0.36); // ~48mm gallery white margin per side
+  const innerW = blockW + matMargin * 2;
+  const innerD = blockD + matMargin * 2;
+  const bezel = 17; // sleek matte-black outer frame width
+  const outerW = innerW + bezel * 2;
+  const outerD = innerD + bezel * 2;
+  const frameDepth = Math.max(33, blockH + 11);
+  const backThick = 3;
+
+  // 1. Matte white gallery backing board (top surface at y = 0 so wood block rests flush on it)
+  const backMat = new THREE.MeshStandardMaterial({
+    color: '#f5f4f0',
+    roughness: 0.92,
+    metalness: 0.0,
+  });
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(outerW - 2, backThick, outerD - 2), backMat);
+  backing.position.y = -backThick / 2;
+  backing.receiveShadow = true;
+  group.add(backing);
+
+  // 2. Matte-black outer shadowbox frame walls (4 solid rails)
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: '#1b1d20',
+    roughness: 0.56,
+    metalness: 0.08,
+  });
+
+  const frameCenterY = frameDepth / 2 - backThick;
+
+  // North & South rails (full outer width)
+  const railNSGeo = new THREE.BoxGeometry(outerW, frameDepth, bezel);
+  const northRail = new THREE.Mesh(railNSGeo, frameMat);
+  northRail.position.set(0, frameCenterY, -(innerD / 2 + bezel / 2));
+  northRail.castShadow = true;
+  northRail.receiveShadow = true;
+  group.add(northRail);
+
+  const southRail = new THREE.Mesh(railNSGeo, frameMat);
+  southRail.position.set(0, frameCenterY, innerD / 2 + bezel / 2);
+  southRail.castShadow = true;
+  southRail.receiveShadow = true;
+  group.add(southRail);
+
+  // East & West rails (fit cleanly between N & S rails)
+  const railEWGeo = new THREE.BoxGeometry(bezel, frameDepth, innerD);
+  const westRail = new THREE.Mesh(railEWGeo, frameMat);
+  westRail.position.set(-(innerW / 2 + bezel / 2), frameCenterY, 0);
+  westRail.castShadow = true;
+  westRail.receiveShadow = true;
+  group.add(westRail);
+
+  const eastRail = new THREE.Mesh(railEWGeo, frameMat);
+  eastRail.position.set(innerW / 2 + bezel / 2, frameCenterY, 0);
+  eastRail.castShadow = true;
+  eastRail.receiveShadow = true;
+  group.add(eastRail);
+
+  // 3. Subtle dark inner spacer liner (adds depth step inside the shadowbox like the reference photo)
+  const spacerMat = new THREE.MeshStandardMaterial({
+    color: '#282b30',
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const spacerThick = 2.4;
+  const spacerH = frameDepth - backThick - 3.5;
+  const spacerCenterY = spacerH / 2;
+
+  const sNS = new THREE.BoxGeometry(innerW, spacerH, spacerThick);
+  const sN = new THREE.Mesh(sNS, spacerMat);
+  sN.position.set(0, spacerCenterY, -(innerD / 2 - spacerThick / 2));
+  sN.receiveShadow = true;
+  group.add(sN);
+
+  const sS = new THREE.Mesh(sNS, spacerMat);
+  sS.position.set(0, spacerCenterY, innerD / 2 - spacerThick / 2);
+  sS.receiveShadow = true;
+  group.add(sS);
+
+  const sEW = new THREE.BoxGeometry(spacerThick, spacerH, innerD - spacerThick * 2);
+  const sW = new THREE.Mesh(sEW, spacerMat);
+  sW.position.set(-(innerW / 2 - spacerThick / 2), spacerCenterY, 0);
+  sW.receiveShadow = true;
+  group.add(sW);
+
+  const sE = new THREE.Mesh(sEW, spacerMat);
+  sE.position.set(innerW / 2 - spacerThick / 2, spacerCenterY, 0);
+  sE.receiveShadow = true;
+  group.add(sE);
+
+  // 4. Subtle protective glass pane recessed slightly below the front rim
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.055,
+    roughness: 0.08,
+    metalness: 0.15,
+    depthWrite: false,
+  });
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(innerW, innerD), glassMat);
+  glass.rotation.x = -Math.PI / 2;
+  glass.position.y = frameDepth - backThick - 2.5;
+  group.add(glass);
+
+  return group;
+}
+
+function disposeGroup(group: THREE.Group) {
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach((m) => m.dispose());
+      } else {
+        obj.material.dispose();
+      }
+    }
+  });
+}
+
 export function Preview3DPane({
   geometry,
   stats,
   materialMode,
   appMode,
   maxReliefMm,
+  shadowboxFrame,
   loading,
   statusMessage,
   error,
@@ -42,7 +175,7 @@ export function Preview3DPane({
 }: Preview3DPaneProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [showWireframe, setShowWireframe] = useState(false);
-  const [showBuildPlate, setShowBuildPlate] = useState(true);
+  const [showBuildPlate, setShowBuildPlate] = useState(false);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -51,18 +184,26 @@ export function Preview3DPane({
   const meshGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
+  const shadowboxRef = useRef<THREE.Group | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
+  const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
   const hasFramedRef = useRef(false);
+  const prevShadowboxRef = useRef(shadowboxFrame);
 
-  const fitCameraToStats = (currentStats: MeshStats | null, topDown = false) => {
+  const fitCameraToStats = (
+    currentStats: MeshStats | null,
+    withShadowbox: boolean,
+    topDown = false
+  ) => {
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls) return;
 
-    const maxSpan = currentStats
+    const baseSpan = currentStats
       ? Math.max(currentStats.printWidthMm, currentStats.printDepthMm, currentStats.printHeightMm * 1.8)
       : 135;
-    const aspectBoost = camera.aspect < 1 ? Math.min(1.8, 1.1 / Math.max(0.55, camera.aspect)) : 1.08;
+    const maxSpan = withShadowbox ? baseSpan * 2.02 : baseSpan;
+    const aspectBoost = camera.aspect < 1 ? Math.min(1.85, 1.1 / Math.max(0.55, camera.aspect)) : 1.06;
     const dist = maxSpan * aspectBoost;
     const targetY = currentStats ? currentStats.printHeightMm * 0.35 : 10;
     controls.target.set(0, targetY, 0);
@@ -70,7 +211,7 @@ export function Preview3DPane({
     if (topDown) {
       camera.position.set(0, dist * 1.55, 0.01);
     } else {
-      camera.position.set(dist * 0.92, dist * 0.96, dist * 1.12);
+      camera.position.set(dist * 0.72, dist * 1.08, dist * 0.96);
     }
     camera.lookAt(controls.target);
     controls.update();
@@ -89,7 +230,7 @@ export function Preview3DPane({
     const height = container.clientHeight || 500;
 
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 4000);
-    camera.position.set(135, 130, 155);
+    camera.position.set(200, 290, 250);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -110,21 +251,21 @@ export function Preview3DPane({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
-    controls.minDistance = 25;
-    controls.maxDistance = 1000;
+    controls.minDistance = 30;
+    controls.maxDistance = 1200;
     controlsRef.current = controls;
 
-    // Warm woodshop studio 3-point lighting
-    const hemiLight = new THREE.HemisphereLight('#fffdf8', '#c6beb0', 0.9);
+    // Warm gallery 3-point lighting
+    const hemiLight = new THREE.HemisphereLight('#fffdf8', '#c6beb0', 0.92);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight('#fff8ec', 1.5);
-    keyLight.position.set(150, 220, 130);
+    keyLight.position.set(170, 260, 150);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 20;
-    keyLight.shadow.camera.far = 800;
-    const d = 190;
+    keyLight.shadow.camera.far = 900;
+    const d = 240;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -133,18 +274,19 @@ export function Preview3DPane({
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight('#dce8f5', 0.55);
-    rimLight.position.set(-170, 120, -150);
+    rimLight.position.set(-190, 140, -160);
     scene.add(rimLight);
 
-    // Shadow-receiving studio workbench surface
+    // Shadow-receiving floor plane
     const shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(1400, 1400),
       new THREE.ShadowMaterial({ opacity: 0.16 })
     );
     shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = -0.05;
+    shadowPlane.position.y = -3.1;
     shadowPlane.receiveShadow = true;
     scene.add(shadowPlane);
+    shadowPlaneRef.current = shadowPlane;
 
     // Subtle workbench reference grid centered around 135x135mm stock
     const plateGroup = new THREE.Group();
@@ -159,6 +301,7 @@ export function Preview3DPane({
     stockOutline.position.y = -0.04;
     plateGroup.add(stockOutline);
 
+    plateGroup.visible = false;
     scene.add(plateGroup);
     buildPlateGroupRef.current = plateGroup;
 
@@ -168,7 +311,6 @@ export function Preview3DPane({
     scene.add(meshGroup);
     meshGroupRef.current = meshGroup;
 
-    // Register snapshot capture for order submission thumbnails
     onRegisterSnapshotCapture(() => {
       if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return undefined;
       rendererRef.current.render(sceneRef.current, cameraRef.current);
@@ -216,9 +358,40 @@ export function Preview3DPane({
 
   useEffect(() => {
     if (buildPlateGroupRef.current) {
-      buildPlateGroupRef.current.visible = showBuildPlate;
+      buildPlateGroupRef.current.visible = showBuildPlate && !shadowboxFrame;
     }
-  }, [showBuildPlate]);
+  }, [showBuildPlate, shadowboxFrame]);
+
+  // Build / update 3D Black Shadowbox Display Frame around the wood block
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    if (shadowboxRef.current) {
+      scene.remove(shadowboxRef.current);
+      disposeGroup(shadowboxRef.current);
+      shadowboxRef.current = null;
+    }
+
+    if (shadowboxFrame && stats) {
+      const boxGroup = createShadowboxGroup(
+        stats.printWidthMm,
+        stats.printDepthMm,
+        stats.printHeightMm
+      );
+      scene.add(boxGroup);
+      shadowboxRef.current = boxGroup;
+      if (shadowPlaneRef.current) shadowPlaneRef.current.position.y = -3.1;
+    } else if (shadowPlaneRef.current) {
+      shadowPlaneRef.current.position.y = -0.05;
+    }
+
+    // Re-frame camera cleanly when user toggles shadowbox ON or OFF
+    if (prevShadowboxRef.current !== shadowboxFrame && stats) {
+      prevShadowboxRef.current = shadowboxFrame;
+      fitCameraToStats(stats, shadowboxFrame, false);
+    }
+  }, [shadowboxFrame, stats?.printWidthMm, stats?.printDepthMm, stats?.printHeightMm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const group = meshGroupRef.current;
@@ -265,7 +438,7 @@ export function Preview3DPane({
 
     if (!hasFramedRef.current) {
       hasFramedRef.current = true;
-      fitCameraToStats(stats, false);
+      fitCameraToStats(stats, shadowboxFrame, false);
     }
   }, [geometry, materialMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -339,21 +512,23 @@ export function Preview3DPane({
                 Mesh
               </button>
             )}
-            <button
-              type="button"
-              id="toggle-buildplate"
-              className={`floating-btn ${showBuildPlate ? 'active' : ''}`}
-              onClick={() => setShowBuildPlate((v) => !v)}
-              title="Toggle workbench reference grid"
-            >
-              <Grid3X3 size={13} />
-              Grid
-            </button>
+            {!shadowboxFrame && (
+              <button
+                type="button"
+                id="toggle-buildplate"
+                className={`floating-btn ${showBuildPlate ? 'active' : ''}`}
+                onClick={() => setShowBuildPlate((v) => !v)}
+                title="Toggle workbench reference grid"
+              >
+                <Grid3X3 size={13} />
+                Grid
+              </button>
+            )}
             <button
               type="button"
               id="reset-camera-btn"
               className="floating-btn"
-              onClick={() => fitCameraToStats(stats, false)}
+              onClick={() => fitCameraToStats(stats, shadowboxFrame, false)}
               title="Reset 3D camera"
             >
               <RotateCcw size={13} />

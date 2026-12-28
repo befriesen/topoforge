@@ -49,7 +49,7 @@ export type WoodSpeciesId = 'walnut' | 'maple' | 'cherry' | 'oak';
 
 export type PreviewMaterialMode = WoodSpeciesId | 'neutral' | 'topo';
 
-export type ElevationSourcePreference = 'auto' | 'terrarium';
+export type ElevationSourcePreference = 'auto' | 'nrcan' | 'usgs' | 'terrarium';
 
 export type GpxStyle = 'raised' | 'v-groove';
 
@@ -78,7 +78,9 @@ export interface ModelSettings {
   gpxWidthMm: number;
   /** GPX raised ridge height OR V-groove carve depth in millimeters */
   gpxDepthMm: number;
-  /** Integral raised perimeter border machined into the stock */
+  /** Display the 135×135mm wood carving mounted inside a black gallery shadowbox frame */
+  shadowboxFrame: boolean;
+  /** Optional integral machined wood border (disabled by default; kept for Shop STL flexibility) */
   frameEnabled: boolean;
   /** Frame border width on each side in millimeters */
   frameWidthMm: number;

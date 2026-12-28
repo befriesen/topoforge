@@ -65,6 +65,24 @@ export class CompositeElevationProvider implements ElevationProvider {
     };
   }
 
+  private async fillIfNeeded(
+    primary: ElevationGrid,
+    bounds: GeoBounds,
+    targetMaxSamples: number,
+    signal?: AbortSignal
+  ): Promise<ElevationGrid> {
+    let hasGaps = false;
+    for (let i = 0; i < primary.data.length; i++) {
+      if (!Number.isFinite(primary.data[i])) {
+        hasGaps = true;
+        break;
+      }
+    }
+    if (!hasGaps) return primary;
+    const baseGrid = await this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+    return this.fillGapsWithBaseline(primary, baseGrid);
+  }
+
   async fetchElevationGrid(
     bounds: GeoBounds,
     targetMaxSamples: number,
@@ -75,24 +93,23 @@ export class CompositeElevationProvider implements ElevationProvider {
       return this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
     }
 
-    // Try Canada 1m LiDAR (NRCan HRDEM) first if inside Canada
+    if (preference === 'nrcan') {
+      const lidarGrid = await this.nrcan.fetchElevationGrid(bounds, targetMaxSamples, signal);
+      return this.fillIfNeeded(lidarGrid, bounds, targetMaxSamples, signal);
+    }
+
+    if (preference === 'usgs') {
+      const usgsGrid = await this.usgs.fetchElevationGrid(bounds, targetMaxSamples, signal);
+      return this.fillIfNeeded(usgsGrid, bounds, targetMaxSamples, signal);
+    }
+
+    // 'auto': Try Canada 1m LiDAR (NRCan HRDEM) first if inside Canada
     if (isInCanadaCoverage(bounds)) {
       try {
         const lidarGrid = await this.nrcan.fetchElevationGrid(bounds, targetMaxSamples, signal);
-        let hasGaps = false;
-        for (let i = 0; i < lidarGrid.data.length; i++) {
-          if (!Number.isFinite(lidarGrid.data[i])) {
-            hasGaps = true;
-            break;
-          }
-        }
-        if (!hasGaps) return lidarGrid;
-
-        const baseGrid = await this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
-        return this.fillGapsWithBaseline(lidarGrid, baseGrid);
+        return await this.fillIfNeeded(lidarGrid, bounds, targetMaxSamples, signal);
       } catch (err) {
         if ((err as Error).name === 'AbortError') throw err;
-        // Fall through to USGS (for border regions) or Terrarium
       }
     }
 
@@ -100,20 +117,9 @@ export class CompositeElevationProvider implements ElevationProvider {
     if (isInUsCoverage(bounds)) {
       try {
         const usgsGrid = await this.usgs.fetchElevationGrid(bounds, targetMaxSamples, signal);
-        let hasGaps = false;
-        for (let i = 0; i < usgsGrid.data.length; i++) {
-          if (!Number.isFinite(usgsGrid.data[i])) {
-            hasGaps = true;
-            break;
-          }
-        }
-        if (!hasGaps) return usgsGrid;
-
-        const baseGrid = await this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
-        return this.fillGapsWithBaseline(usgsGrid, baseGrid);
+        return await this.fillIfNeeded(usgsGrid, bounds, targetMaxSamples, signal);
       } catch (err) {
         if ((err as Error).name === 'AbortError') throw err;
-        // Fall through to Terrarium
       }
     }
 

@@ -119,9 +119,7 @@ export function OrdersDrawer({
                       <div className="order-queue-specs">
                         {WOOD_PALETTES[order.woodSpecies].label} · {order.settings.outputSizeMm}×
                         {order.settings.outputSizeMm}mm ·{' '}
-                        {order.settings.frameEnabled
-                          ? `Frame ${order.settings.frameWidthMm}mm`
-                          : 'Frameless'}{' '}
+                        {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'}{' '}
                         ·{' '}
                         {order.tracks.length > 0
                           ? `${order.tracks.length} GPX (${

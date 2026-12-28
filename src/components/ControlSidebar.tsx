@@ -29,6 +29,7 @@ import type {
   GpxTrack,
   MeshStats,
   ModelSettings,
+  PreviewMaterialMode,
   WoodSpeciesId,
 } from '../core/types';
 
@@ -37,6 +38,7 @@ interface ControlSidebarProps {
   bounds: GeoBounds;
   settings: ModelSettings;
   woodSpecies: WoodSpeciesId;
+  materialMode: PreviewMaterialMode;
   elevationPref: ElevationSourcePreference;
   tracks: GpxTrack[];
   stats: MeshStats | null;
@@ -45,6 +47,7 @@ interface ControlSidebarProps {
   activeOrderId: string | null;
   onSettingsChange: (patch: Partial<ModelSettings>) => void;
   onWoodSpeciesChange: (species: WoodSpeciesId) => void;
+  onMaterialModeChange: (mode: PreviewMaterialMode) => void;
   onElevationPrefChange: (pref: ElevationSourcePreference) => void;
   onToggleLockSquare: (locked: boolean) => void;
   onAutoFrameGpx: (trackId?: string) => void;
@@ -65,11 +68,19 @@ const WOOD_SWATCHES: Array<{ id: WoodSpeciesId; label: string; color: string }> 
   { id: 'oak', label: 'Oak', color: '#b7966b' },
 ];
 
+const DATA_SOURCE_OPTIONS: Array<{ id: ElevationSourcePreference; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'nrcan', label: 'CA 1m' },
+  { id: 'usgs', label: 'US 1m' },
+  { id: 'terrarium', label: '30m' },
+];
+
 export function ControlSidebar({
   appMode,
   bounds,
   settings,
   woodSpecies,
+  materialMode,
   elevationPref,
   tracks,
   stats,
@@ -78,6 +89,7 @@ export function ControlSidebar({
   activeOrderId,
   onSettingsChange,
   onWoodSpeciesChange,
+  onMaterialModeChange,
   onElevationPrefChange,
   onToggleLockSquare,
   onAutoFrameGpx,
@@ -112,7 +124,7 @@ export function ControlSidebar({
           </div>
         )}
 
-        {/* 1. Wood Species & Integral Frame */}
+        {/* 1. Wood Species, Neutral Preview & Shadowbox Frame */}
         <div className="control-section">
           <button
             type="button"
@@ -140,7 +152,9 @@ export function ControlSidebar({
                       key={w.id}
                       type="button"
                       id={`wood-${w.id}`}
-                      className={`wood-swatch-btn ${woodSpecies === w.id ? 'active' : ''}`}
+                      className={`wood-swatch-btn ${
+                        woodSpecies === w.id && materialMode !== 'neutral' ? 'active' : ''
+                      }`}
                       onClick={() => onWoodSpeciesChange(w.id)}
                     >
                       <span className="wood-swatch-dot" style={{ background: w.color }} />
@@ -150,76 +164,53 @@ export function ControlSidebar({
                 </div>
               </div>
 
+              {/* Neutral Color Contour Inspection Toggle */}
+              <div className="toggle-row">
+                <div className="toggle-label-group">
+                  <span className="field-label">Neutral Contour Preview</span>
+                  <span className="field-hint">Matte grey view to inspect relief without grain</span>
+                </div>
+                <button
+                  type="button"
+                  id="toggle-neutral-preview"
+                  role="switch"
+                  aria-checked={materialMode === 'neutral'}
+                  className={`toggle-switch ${materialMode === 'neutral' ? 'on' : ''}`}
+                  onClick={() =>
+                    onMaterialModeChange(materialMode === 'neutral' ? woodSpecies : 'neutral')
+                  }
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+
+              {/* Black Shadowbox Display Frame Toggle */}
+              <div className="toggle-row">
+                <div className="toggle-label-group">
+                  <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Frame size={13} style={{ color: 'var(--accent-primary)' }} />
+                    Black Shadowbox Frame
+                  </span>
+                  <span className="field-hint">Float-mounted on white mat inside black frame</span>
+                </div>
+                <button
+                  type="button"
+                  id="toggle-shadowbox-frame"
+                  role="switch"
+                  aria-checked={settings.shadowboxFrame}
+                  className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
+                  onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+
               <div className="field-label-row">
                 <span className="field-label">Carving Stock Size</span>
                 <span className="field-value">
                   {settings.outputSizeMm} × {settings.outputSizeMm} mm
                 </span>
               </div>
-
-              {/* Integral Frame Option */}
-              <div className="toggle-row">
-                <div className="toggle-label-group">
-                  <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Frame size={13} style={{ color: 'var(--accent-primary)' }} />
-                    Integral Wood Frame
-                  </span>
-                  <span className="field-hint">Machined raised border around the map</span>
-                </div>
-                <button
-                  type="button"
-                  id="toggle-frame"
-                  role="switch"
-                  aria-checked={settings.frameEnabled}
-                  className={`toggle-switch ${settings.frameEnabled ? 'on' : ''}`}
-                  onClick={() => onSettingsChange({ frameEnabled: !settings.frameEnabled })}
-                >
-                  <span className="toggle-knob" />
-                </button>
-              </div>
-
-              {settings.frameEnabled && (
-                <div className="sub-controls">
-                  <div className="field-row">
-                    <div className="field-label-row">
-                      <label htmlFor="slider-frame-width" className="field-label">
-                        Border Width
-                      </label>
-                      <span className="field-value">{settings.frameWidthMm.toFixed(0)} mm</span>
-                    </div>
-                    <input
-                      id="slider-frame-width"
-                      type="range"
-                      className="studio-slider"
-                      min={4}
-                      max={18}
-                      step={1}
-                      value={settings.frameWidthMm}
-                      onChange={(e) => onSettingsChange({ frameWidthMm: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="field-row">
-                    <div className="field-label-row">
-                      <label htmlFor="slider-frame-height" className="field-label">
-                        Border Rim Height
-                      </label>
-                      <span className="field-value">
-                        {Math.min(settings.frameHeightMm, settings.maxReliefMm).toFixed(1)} mm
-                      </span>
-                    </div>
-                    <input
-                      id="slider-frame-height"
-                      type="range"
-                      className="studio-slider"
-                      min={4}
-                      max={settings.maxReliefMm}
-                      step={0.5}
-                      value={Math.min(settings.frameHeightMm, settings.maxReliefMm)}
-                      onChange={(e) => onSettingsChange({ frameHeightMm: Number(e.target.value) })}
-                    />
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -436,6 +427,30 @@ export function ControlSidebar({
 
           {openSections.relief && (
             <div className="section-body">
+              <div className="field-row">
+                <div className="field-label-row">
+                  <span className="field-label">Elevation Data Source</span>
+                  <span className="field-value">
+                    {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
+                  </span>
+                </div>
+                <div className="chip-row" role="radiogroup" aria-label="Elevation data source">
+                  {DATA_SOURCE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`elev-source-${opt.id}`}
+                      className={`chip-btn ${elevationPref === opt.id ? 'active' : ''}`}
+                      style={{ flex: 1, textAlign: 'center', padding: '5px 6px' }}
+                      onClick={() => onElevationPrefChange(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {stats && <p className="field-hint">Active: {stats.sourceName}</p>}
+              </div>
+
               <div className="field-label-row">
                 <span className="field-label">Selected Area</span>
                 <span className="field-value">
@@ -621,29 +636,6 @@ export function ControlSidebar({
 
             {openSections.cncShop && (
               <div className="section-body">
-                <div className="field-row">
-                  <span className="field-label">Elevation Data Source</span>
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      id="elev-source-auto"
-                      className={`secondary-btn ${elevationPref === 'auto' ? 'active' : ''}`}
-                      onClick={() => onElevationPrefChange('auto')}
-                    >
-                      Auto 1m LiDAR
-                    </button>
-                    <button
-                      type="button"
-                      id="elev-source-terrarium"
-                      className={`secondary-btn ${elevationPref === 'terrarium' ? 'active' : ''}`}
-                      onClick={() => onElevationPrefChange('terrarium')}
-                    >
-                      Global 30m
-                    </button>
-                  </div>
-                  {stats && <p className="field-hint">Active: {stats.sourceName}</p>}
-                </div>
-
                 <div className="btn-row">
                   <button
                     type="button"

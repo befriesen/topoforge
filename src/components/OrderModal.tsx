@@ -158,7 +158,7 @@ export function OrderModal({
                   </span>
                   <span>
                     <strong>Frame:</strong>{' '}
-                    {settings.frameEnabled ? `Integral ${settings.frameWidthMm} mm border` : 'Frameless edge-to-edge'}
+                    {settings.shadowboxFrame ? 'Black Shadowbox Frame (white mat)' : 'Unframed wood block'}
                   </span>
                   <span>
                     <strong>GPX Route:</strong>{' '}
