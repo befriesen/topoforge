@@ -1,0 +1,43 @@
+:root {
+  /* Architectural Cartography Studio Palette */
+  --bg-app: #f4f2ec;
+  --bg-surface: #ffffff;
+  --bg-subtle: #efede6;
+  --bg-hover: #e7e4db;
+  --bg-canvas-3d: #eae7df;
+
+  --border-subtle: #e2dfd6;
+  --border-strong: #cbc7bc;
+
+  --text-primary: #1a1e23;
+  --text-secondary: #4e5660;
+  --text-muted: #767e88;
+
+  /* Forest Pine Primary + Terracotta Trail Accent */
+  --accent-primary: #1d5b4c;
+  --accent-primary-hover: #16483c;
+  --accent-primary-soft: rgba(29, 91, 76, 0.1);
+
+  --accent-trail: #c85a32;
+  --accent-trail-soft: rgba(200, 90, 50, 0.12);
+
+  --status-ok: #1d6b47;
+  --status-warn: #b45309;
+  --status-error: #b91c1c;
+
+  /* Typography */
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Geometry & Elevation */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 2px rgba(20, 24, 28, 0.06);
+  --shadow-md: 0 6px 20px rgba(20, 24, 28, 0.09);
+  --shadow-lg: 0 14px 36px rgba(20, 24, 28, 0.14);
+
+  --header-height: 56px;
+  --sidebar-width: 344px;
+}

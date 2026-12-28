@@ -1,0 +1,144 @@
+export interface GeoBounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+}
+
+export interface ElevationGrid {
+  /** Number of columns (west -> east) */
+  cols: number;
+  /** Number of rows (north -> south) */
+  rows: number;
+  /** Row-major elevation values in meters (row 0 = north, col 0 = west) */
+  data: Float32Array;
+  minElev: number;
+  maxElev: number;
+  bounds: GeoBounds;
+  /** Real-world east-west width in meters at the center latitude */
+  widthMeters: number;
+  /** Real-world north-south height in meters */
+  heightMeters: number;
+  sourceName: string;
+  zoomUsed?: number;
+}
+
+export interface GpxPoint {
+  lat: number;
+  lon: number;
+  ele?: number;
+}
+
+export interface GpxTrack {
+  id: string;
+  name: string;
+  fileName: string;
+  color: string;
+  visible: boolean;
+  /** Array of polyline segments (preserves disconnected <trkseg> elements) */
+  segments: GpxPoint[][];
+  pointCount: number;
+  distanceKm: number;
+  elevationGainM: number | null;
+  bounds: GeoBounds;
+}
+
+export type BasemapId = 'esri-topo' | 'open-topo' | 'osm-street' | 'esri-satellite';
+
+export type WoodSpeciesId = 'walnut' | 'maple' | 'cherry' | 'oak';
+
+export type PreviewMaterialMode = WoodSpeciesId | 'topo';
+
+export type GpxStyle = 'raised' | 'v-groove';
+
+export type ViewMode = 'split' | 'map' | 'preview';
+
+export type AppMode = 'customer' | 'shop';
+
+export interface ModelSettings {
+  /** Stock horizontal size in millimeters (fixed 135×135mm default for CNC stock) */
+  outputSizeMm: number;
+  /** Solid wood base thickness below lowest valley in millimeters */
+  baseThicknessMm: number;
+  /** Maximum carved terrain relief above the base in millimeters (15.5mm CNC cap) */
+  maxReliefMm: number;
+  /** Vertical Z-scale multiplier (1.0 = true scale, capped to maxReliefMm) */
+  verticalExaggeration: number;
+  /** Target grid samples along the longest axis (100 - 400) */
+  meshResolution: number;
+  /** Number of separable Gaussian smoothing passes applied to DEM (0 - 8) */
+  smoothingPasses: number;
+  /** Lock selection box aspect ratio to 1:1 square */
+  lockSquare: boolean;
+  /** GPX track geometry style: raised ridge or V-shaped carved groove */
+  gpxStyle: GpxStyle;
+  /** GPX track width on the carved piece in millimeters */
+  gpxWidthMm: number;
+  /** GPX raised ridge height OR V-groove carve depth in millimeters */
+  gpxDepthMm: number;
+  /** Integral raised perimeter border machined into the stock */
+  frameEnabled: boolean;
+  /** Frame border width on each side in millimeters */
+  frameWidthMm: number;
+  /** Frame rim height above the base in millimeters (up to maxReliefMm) */
+  frameHeightMm: number;
+  /** Flatten elevations at or below waterLevelM */
+  flattenWater: boolean;
+  /** Elevation threshold for water flattening in meters */
+  waterLevelM: number;
+  /** Crisp shoreline drop step in mm when water flattening is active */
+  waterDropMm: number;
+  /** Emboss raised topographic contour lines */
+  contourLines: boolean;
+  /** Vertical elevation interval between contour lines in meters */
+  contourIntervalM: number;
+  /** Height of raised contour lines in millimeters */
+  contourHeightMm: number;
+}
+
+export interface MeshStats {
+  printWidthMm: number;
+  printDepthMm: number;
+  printHeightMm: number;
+  /** Actual carved relief height above baseThicknessMm */
+  actualReliefMm: number;
+  /** Whether vertical exaggeration was automatically clamped to maxReliefMm */
+  reliefCapped: boolean;
+  minElevM: number;
+  maxElevM: number;
+  reliefM: number;
+  scaleDenominator: number;
+  triangleCount: number;
+  vertexCount: number;
+  stlByteSize: number;
+  gridCols: number;
+  gridRows: number;
+  gpxCoverageCount: number;
+}
+
+export interface FamousPlace {
+  name: string;
+  region: string;
+  bounds: GeoBounds;
+}
+
+export type OrderStatus = 'new' | 'reviewed' | 'milling' | 'completed';
+
+export interface CustomerOrder {
+  id: string;
+  createdAt: string;
+  status: OrderStatus;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  engravingText?: string;
+  notes?: string;
+  woodSpecies: WoodSpeciesId;
+  locationLabel: string;
+  bounds: GeoBounds;
+  settings: ModelSettings;
+  /** Full GPX track data so Shop Mode can regenerate the exact production STL on demand */
+  tracks: GpxTrack[];
+  /** Captured 3D WebGL preview snapshot data URL */
+  previewDataUrl?: string;
+}

@@ -1,0 +1,390 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Box, Grid3X3, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import type { AppMode, MeshStats, PreviewMaterialMode } from '../core/types';
+
+interface Preview3DPaneProps {
+  geometry: THREE.BufferGeometry | null;
+  stats: MeshStats | null;
+  materialMode: PreviewMaterialMode;
+  appMode: AppMode;
+  maxReliefMm: number;
+  loading: boolean;
+  statusMessage: string;
+  error: string | null;
+  visible: boolean;
+  onMaterialModeChange: (mode: PreviewMaterialMode) => void;
+  onRegisterSnapshotCapture: (fn: (() => string | undefined) | null) => void;
+}
+
+const MATERIAL_OPTIONS: Array<{ id: PreviewMaterialMode; label: string; shopOnly?: boolean }> = [
+  { id: 'walnut', label: 'Walnut' },
+  { id: 'maple', label: 'Maple' },
+  { id: 'cherry', label: 'Cherry' },
+  { id: 'oak', label: 'Oak' },
+  { id: 'topo', label: 'Topo' },
+];
+
+export function Preview3DPane({
+  geometry,
+  stats,
+  materialMode,
+  appMode,
+  maxReliefMm,
+  loading,
+  statusMessage,
+  error,
+  visible,
+  onMaterialModeChange,
+  onRegisterSnapshotCapture,
+}: Preview3DPaneProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [showWireframe, setShowWireframe] = useState(false);
+  const [showBuildPlate, setShowBuildPlate] = useState(true);
+
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const meshGroupRef = useRef<THREE.Group | null>(null);
+  const terrainMeshRef = useRef<THREE.Mesh | null>(null);
+  const wireMeshRef = useRef<THREE.Mesh | null>(null);
+  const buildPlateGroupRef = useRef<THREE.Group | null>(null);
+  const hasFramedRef = useRef(false);
+
+  const fitCameraToStats = (currentStats: MeshStats | null, topDown = false) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+
+    const maxSpan = currentStats
+      ? Math.max(currentStats.printWidthMm, currentStats.printDepthMm, currentStats.printHeightMm * 1.8)
+      : 135;
+    const aspectBoost = camera.aspect < 1 ? Math.min(1.8, 1.1 / Math.max(0.55, camera.aspect)) : 1.08;
+    const dist = maxSpan * aspectBoost;
+    const targetY = currentStats ? currentStats.printHeightMm * 0.35 : 10;
+    controls.target.set(0, targetY, 0);
+
+    if (topDown) {
+      camera.position.set(0, dist * 1.55, 0.01);
+    } else {
+      camera.position.set(dist * 0.92, dist * 0.96, dist * 1.12);
+    }
+    camera.lookAt(controls.target);
+    controls.update();
+  };
+
+  // Initialize Three.js WebGL scene once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#eae7df');
+    sceneRef.current = scene;
+
+    const width = container.clientWidth || 600;
+    const height = container.clientHeight || 500;
+
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 4000);
+    camera.position.set(135, 130, 155);
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.minDistance = 25;
+    controls.maxDistance = 1000;
+    controlsRef.current = controls;
+
+    // Warm woodshop studio 3-point lighting
+    const hemiLight = new THREE.HemisphereLight('#fffdf8', '#c6beb0', 0.9);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight('#fff8ec', 1.5);
+    keyLight.position.set(150, 220, 130);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 20;
+    keyLight.shadow.camera.far = 800;
+    const d = 190;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0004;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight('#dce8f5', 0.55);
+    rimLight.position.set(-170, 120, -150);
+    scene.add(rimLight);
+
+    // Shadow-receiving studio workbench surface
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1400, 1400),
+      new THREE.ShadowMaterial({ opacity: 0.16 })
+    );
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = -0.05;
+    shadowPlane.receiveShadow = true;
+    scene.add(shadowPlane);
+
+    // Subtle workbench reference grid centered around 135x135mm stock
+    const plateGroup = new THREE.Group();
+    const plateGrid = new THREE.GridHelper(220, 22, '#b2aca0', '#d8d4ca');
+    plateGrid.position.y = -0.02;
+    plateGroup.add(plateGrid);
+
+    const stockOutline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(135, 0.2, 135)),
+      new THREE.LineBasicMaterial({ color: '#8f887a' })
+    );
+    stockOutline.position.y = -0.04;
+    plateGroup.add(stockOutline);
+
+    scene.add(plateGroup);
+    buildPlateGroupRef.current = plateGroup;
+
+    // Maps Z-up CNC coordinate system -> Three.js Y-up
+    const meshGroup = new THREE.Group();
+    meshGroup.rotation.x = -Math.PI / 2;
+    scene.add(meshGroup);
+    meshGroupRef.current = meshGroup;
+
+    // Register snapshot capture for order submission thumbnails
+    onRegisterSnapshotCapture(() => {
+      if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return undefined;
+      rendererRef.current.render(sceneRef.current, cameraRef.current);
+      try {
+        return rendererRef.current.domElement.toDataURL('image/jpeg', 0.82);
+      } catch {
+        return undefined;
+      }
+    });
+
+    let animId = 0;
+    const animate = () => {
+      animId = requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!container || !rendererRef.current || !cameraRef.current) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      cameraRef.current.aspect = w / h;
+      cameraRef.current.updateProjectionMatrix();
+      rendererRef.current.setSize(w, h);
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      onRegisterSnapshotCapture(null);
+      cancelAnimationFrame(animId);
+      resizeObserver.disconnect();
+      controls.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      rendererRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+    };
+  }, [onRegisterSnapshotCapture]);
+
+  useEffect(() => {
+    if (buildPlateGroupRef.current) {
+      buildPlateGroupRef.current.visible = showBuildPlate;
+    }
+  }, [showBuildPlate]);
+
+  useEffect(() => {
+    const group = meshGroupRef.current;
+    if (!group) return;
+
+    if (terrainMeshRef.current) {
+      group.remove(terrainMeshRef.current);
+      (terrainMeshRef.current.material as THREE.Material).dispose();
+      terrainMeshRef.current = null;
+    }
+    if (wireMeshRef.current) {
+      group.remove(wireMeshRef.current);
+      (wireMeshRef.current.material as THREE.Material).dispose();
+      wireMeshRef.current = null;
+    }
+
+    if (!geometry) return;
+
+    const isWood = materialMode !== 'topo';
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: isWood ? 0.72 : 0.78,
+      metalness: 0.03,
+      flatShading: false,
+    });
+
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    terrainMeshRef.current = mesh;
+
+    const wireMat = new THREE.MeshBasicMaterial({
+      color: '#1f2937',
+      wireframe: true,
+      transparent: true,
+      opacity: 0.16,
+      depthTest: true,
+    });
+    const wireMesh = new THREE.Mesh(geometry, wireMat);
+    wireMesh.visible = showWireframe;
+    group.add(wireMesh);
+    wireMeshRef.current = wireMesh;
+
+    if (!hasFramedRef.current) {
+      hasFramedRef.current = true;
+      fitCameraToStats(stats, false);
+    }
+  }, [geometry, materialMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (wireMeshRef.current) {
+      wireMeshRef.current.visible = showWireframe;
+    }
+  }, [showWireframe]);
+
+  useEffect(() => {
+    if (visible && mountRef.current && rendererRef.current && cameraRef.current) {
+      const w = mountRef.current.clientWidth;
+      const h = mountRef.current.clientHeight;
+      if (w > 0 && h > 0) {
+        cameraRef.current.aspect = w / h;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(w, h);
+      }
+    }
+  }, [visible]);
+
+  const visibleMaterials =
+    appMode === 'shop'
+      ? MATERIAL_OPTIONS
+      : MATERIAL_OPTIONS.filter((m) => m.id !== 'topo');
+
+  return (
+    <section
+      className={`stage-pane preview-pane ${visible ? '' : 'hidden'}`}
+      aria-label="Interactive 3D Wood Carving Preview"
+    >
+      <div className="pane-toolbar">
+        <div className="pane-badge">
+          <Box size={14} />
+          <span>3D Preview</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div className="floating-group" role="radiogroup" aria-label="Wood preview finish">
+            {visibleMaterials.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                id={`material-${item.id}`}
+                className={`floating-btn ${materialMode === item.id ? 'active' : ''}`}
+                onClick={() => onMaterialModeChange(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="floating-group">
+            {appMode === 'shop' && (
+              <button
+                type="button"
+                id="toggle-wireframe"
+                className={`floating-btn ${showWireframe ? 'active' : ''}`}
+                onClick={() => setShowWireframe((v) => !v)}
+                title="Toggle STL mesh wireframe"
+              >
+                <Sparkles size={13} />
+                Mesh
+              </button>
+            )}
+            <button
+              type="button"
+              id="toggle-buildplate"
+              className={`floating-btn ${showBuildPlate ? 'active' : ''}`}
+              onClick={() => setShowBuildPlate((v) => !v)}
+              title="Toggle workbench reference grid"
+            >
+              <Grid3X3 size={13} />
+              Grid
+            </button>
+            <button
+              type="button"
+              id="reset-camera-btn"
+              className="floating-btn"
+              onClick={() => fitCameraToStats(stats, false)}
+              title="Reset 3D camera"
+            >
+              <RotateCcw size={13} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {loading && (
+        <div className="loading-pill" role="status">
+          <Loader2 size={14} className="spin" />
+          <span>{statusMessage || 'Building 3D wood carving…'}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="loading-pill" style={{ background: '#991b1b' }} role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
+
+      {stats && (
+        <div className="pane-hud-bottom">
+          <div className="hud-pill">
+            <span>
+              Stock: <strong>{stats.printWidthMm.toFixed(0)}×{stats.printDepthMm.toFixed(0)} mm</strong>
+            </span>
+            <span>
+              Relief: <strong>{stats.actualReliefMm.toFixed(1)}</strong>/{maxReliefMm} mm
+            </span>
+            <span>1:{stats.scaleDenominator.toLocaleString()}</span>
+          </div>
+
+          <div className="hud-pill preview-hint-pill">
+            <span>Drag: orbit · Scroll: zoom · Right-drag: pan</span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

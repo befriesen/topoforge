@@ -1,0 +1,443 @@
+import type { ElevationGrid, GpxStyle, GpxTrack, ModelSettings } from '../types';
+
+export interface ProcessedTerrain {
+  cols: number;
+  rows: number;
+  printWidthMm: number;
+  printDepthMm: number;
+  maxHeightMm: number;
+  actualReliefMm: number;
+  reliefCapped: boolean;
+  minElevM: number;
+  maxElevM: number;
+  reliefM: number;
+  scaleDenominator: number;
+  /** Final Z height in mm at each grid vertex (row-major, row 0 = north) */
+  heightsMm: Float32Array;
+  /** Normalized base terrain elevation [0..1] for topo coloring */
+  elevNorm: Float32Array;
+  /** 1 if vertex is flattened water, 0 otherwise */
+  waterMask: Uint8Array;
+  /** 0..1 intensity of embossed contour line */
+  contourMask: Float32Array;
+  /** 0..1 intensity of GPX trail modification */
+  gpxMask: Float32Array;
+  /** Style applied to the GPX trail ('raised' or 'v-groove') */
+  gpxStyle: GpxStyle;
+  /** Winning GPX track index for preview coloring (-1 if none) */
+  gpxTrackIdx: Int16Array;
+  /** 0..1 intensity of integral raised perimeter frame */
+  frameMask: Float32Array;
+  /** Number of visible GPX tracks intersecting the selected bounds */
+  gpxCoverageCount: number;
+}
+
+/**
+ * Separable [1, 2, 1] / 4 Gaussian blur pass on a row-major Float32Array grid.
+ */
+function smoothGrid(src: Float32Array, cols: number, rows: number, passes: number): Float32Array {
+  let current = new Float32Array(src);
+  if (passes <= 0) return current;
+
+  const temp = new Float32Array(src.length);
+  for (let p = 0; p < passes; p++) {
+    for (let r = 0; r < rows; r++) {
+      const rowOff = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const cL = c > 0 ? c - 1 : 0;
+        const cR = c < cols - 1 ? c + 1 : cols - 1;
+        temp[rowOff + c] =
+          (current[rowOff + cL] + 2 * current[rowOff + c] + current[rowOff + cR]) * 0.25;
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      const rU = r > 0 ? r - 1 : 0;
+      const rD = r < rows - 1 ? r + 1 : rows - 1;
+      const offU = rU * cols;
+      const offM = r * cols;
+      const offD = rD * cols;
+      for (let c = 0; c < cols; c++) {
+        current[offM + c] = (temp[offU + c] + 2 * temp[offM + c] + temp[offD + c]) * 0.25;
+      }
+    }
+  }
+  return current;
+}
+
+/** Bilinear sample from a row-major grid at normalized coordinates u (0..1 west->east), v (0..1 north->south) */
+function sampleBilinear(
+  data: Float32Array,
+  cols: number,
+  rows: number,
+  u: number,
+  v: number
+): number {
+  const cx = Math.max(0, Math.min(cols - 1.0001, u * (cols - 1)));
+  const cy = Math.max(0, Math.min(rows - 1.0001, v * (rows - 1)));
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = Math.min(cols - 1, x0 + 1);
+  const y1 = Math.min(rows - 1, y0 + 1);
+  const fx = cx - x0;
+  const fy = cy - y0;
+
+  const h00 = data[y0 * cols + x0];
+  const h10 = data[y0 * cols + x1];
+  const h01 = data[y1 * cols + x0];
+  const h11 = data[y1 * cols + x1];
+  const top = h00 + (h10 - h00) * fx;
+  const bot = h01 + (h11 - h01) * fx;
+  return top + (bot - top) * fy;
+}
+
+/** Squared distance from point (px, py) to line segment (ax, ay)-(bx, by) */
+function distSqPointToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-12) {
+    const dx = px - ax;
+    const dy = py - ay;
+    return dx * dx + dy * dy;
+  }
+  let t = ((px - ax) * abx + (py - ay) * aby) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + t * abx;
+  const cy = ay + t * aby;
+  const dx = px - cx;
+  const dy = py - cy;
+  return dx * dx + dy * dy;
+}
+
+/**
+ * Processes raw DEM elevation data for CNC wood milling:
+ * - Supports fixed stock dimensions (e.g. 135x135mm) and strict max relief capping (15.5mm)
+ * - Optional integral raised perimeter frame (remaps full map into the inner window cleanly)
+ * - GPX raised ridge OR sharp V-shaped carved groove (matching a 30° engraving bit)
+ * - Optional sea-level flattening and raised contour lines
+ */
+export function processTerrain(
+  grid: ElevationGrid,
+  tracks: GpxTrack[],
+  settings: ModelSettings
+): ProcessedTerrain {
+  const { cols, rows, bounds, widthMeters, heightMeters } = grid;
+  const count = cols * rows;
+
+  // Physical stock footprint (mm)
+  const aspect = widthMeters / heightMeters;
+  const printWidthMm = aspect >= 1 ? settings.outputSizeMm : settings.outputSizeMm * aspect;
+  const printDepthMm = aspect >= 1 ? settings.outputSizeMm / aspect : settings.outputSizeMm;
+
+  // Integral frame geometry
+  const frameWidthMm = settings.frameEnabled
+    ? Math.max(2, Math.min(settings.frameWidthMm, Math.min(printWidthMm, printDepthMm) * 0.25))
+    : 0;
+  const innerMinX = frameWidthMm;
+  const innerMaxX = printWidthMm - frameWidthMm;
+  const innerMinY = frameWidthMm;
+  const innerMaxY = printDepthMm - frameWidthMm;
+  const innerW = Math.max(10, innerMaxX - innerMinX);
+  const innerD = Math.max(10, innerMaxY - innerMinY);
+
+  const mmPerMeter = innerW / widthMeters;
+  const scaleDenominator = Math.max(1, Math.round((widthMeters * 1000) / innerW));
+
+  const dxMm = cols > 1 ? printWidthMm / (cols - 1) : printWidthMm;
+  const dyMm = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
+  const cellSizeMm = Math.max(dxMm, dyMm);
+
+  // 1. Smooth source DEM
+  const smoothedSource = smoothGrid(grid.data, cols, rows, Math.round(settings.smoothingPasses));
+
+  // 2. Resample DEM into inner window (if frame is enabled) so no map area is cropped by the border
+  const elev = new Float32Array(count);
+  const frameMask = new Float32Array(count);
+  const frameBevelMm = Math.max(1.0, cellSizeMm * 1.4);
+
+  if (settings.frameEnabled && frameWidthMm > 0) {
+    for (let r = 0; r < rows; r++) {
+      const py = printDepthMm - r * dyMm;
+      const distOutY = Math.max(innerMinY - py, py - innerMaxY, 0);
+      const vInner = Math.max(0, Math.min(1, (innerMaxY - py) / innerD));
+
+      for (let c = 0; c < cols; c++) {
+        const px = c * dxMm;
+        const distOutX = Math.max(innerMinX - px, px - innerMaxX, 0);
+        const distOut = Math.max(distOutX, distOutY);
+        const idx = r * cols + c;
+
+        const uInner = Math.max(0, Math.min(1, (px - innerMinX) / innerW));
+        elev[idx] = sampleBilinear(smoothedSource, cols, rows, uInner, vInner);
+
+        if (distOut > 0) {
+          const t = Math.min(1, distOut / frameBevelMm);
+          // Crisp chamfered transition into the flat raised frame rim
+          frameMask[idx] = t * t * (3 - 2 * t);
+        }
+      }
+    }
+  } else {
+    elev.set(smoothedSource);
+  }
+
+  // 3. Water / sea-level flattening (only inside inner terrain area)
+  const waterMask = new Uint8Array(count);
+  let minElevM = Number.POSITIVE_INFINITY;
+  let maxElevM = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < count; i++) {
+    let e = elev[i];
+    if (settings.flattenWater && frameMask[i] < 0.05 && e <= settings.waterLevelM) {
+      e = settings.waterLevelM;
+      elev[i] = e;
+      waterMask[i] = 1;
+    }
+    if (frameMask[i] < 0.5) {
+      if (e < minElevM) minElevM = e;
+      if (e > maxElevM) maxElevM = e;
+    }
+  }
+
+  if (!Number.isFinite(minElevM)) {
+    minElevM = grid.minElev;
+    maxElevM = grid.maxElev;
+  }
+
+  const reliefM = Math.max(0, maxElevM - minElevM);
+  const elevNorm = new Float32Array(count);
+  const rawTerrainMm = new Float32Array(count);
+  const waterDrop = settings.flattenWater ? Math.max(0, settings.waterDropMm) : 0;
+
+  let rawMaxTerrainMm = 0;
+  for (let i = 0; i < count; i++) {
+    const rel = Math.max(0, elev[i] - minElevM);
+    elevNorm[i] = reliefM > 1e-4 ? Math.min(1, rel / reliefM) : 0;
+    const h = rel * mmPerMeter * settings.verticalExaggeration + (waterMask[i] === 1 ? 0 : waterDrop);
+    rawTerrainMm[i] = h;
+    if (frameMask[i] < 0.05 && h > rawMaxTerrainMm) {
+      rawMaxTerrainMm = h;
+    }
+  }
+
+  // 4. Enforce strict CNC max relief cap (e.g. 15.5 mm)
+  const maxReliefCap = Math.max(1, settings.maxReliefMm);
+  const visibleTracks = tracks.filter((t) => t.visible);
+  const hasRaisedGpx =
+    visibleTracks.length > 0 && settings.gpxStyle === 'raised' && settings.gpxDepthMm > 0;
+  const raisedAllowance =
+    (hasRaisedGpx ? Math.min(settings.gpxDepthMm, maxReliefCap * 0.35) : 0) +
+    (settings.contourLines ? Math.min(settings.contourHeightMm, maxReliefCap * 0.15) : 0);
+  const terrainCapMm = Math.max(1, maxReliefCap - raisedAllowance);
+
+  let reliefCapped = false;
+  let reliefScale = 1;
+  if (rawMaxTerrainMm > terrainCapMm) {
+    reliefScale = terrainCapMm / rawMaxTerrainMm;
+    reliefCapped = true;
+  }
+
+  const heightsMm = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    heightsMm[i] = settings.baseThicknessMm + rawTerrainMm[i] * reliefScale;
+  }
+
+  // 5. Optional raised topographic contour lines (inside inner window only)
+  const contourMask = new Float32Array(count);
+  if (settings.contourLines && settings.contourIntervalM > 0 && settings.contourHeightMm > 0) {
+    const interval = settings.contourIntervalM;
+    const contourHalfWidthMm = Math.max(0.4, cellSizeMm * 0.85);
+    const minGrad = interval * 0.0015;
+
+    for (let r = 0; r < rows; r++) {
+      const rU = r > 0 ? r - 1 : 0;
+      const rD = r < rows - 1 ? r + 1 : rows - 1;
+      const spanY = (rD - rU) * dyMm || dyMm;
+
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        if (waterMask[idx] === 1 || frameMask[idx] > 0.05) continue;
+
+        const cL = c > 0 ? c - 1 : 0;
+        const cR = c < cols - 1 ? c + 1 : cols - 1;
+        const spanX = (cR - cL) * dxMm || dxMm;
+
+        const dEdx = (elev[r * cols + cR] - elev[r * cols + cL]) / spanX;
+        const dEdy = (elev[rD * cols + c] - elev[rU * cols + c]) / spanY;
+        const gradMag = Math.hypot(dEdx, dEdy);
+        if (gradMag < minGrad) continue;
+
+        const e = elev[idx];
+        const nearest = Math.round(e / interval) * interval;
+        const distMm = Math.abs(e - nearest) / gradMag;
+
+        if (distMm < contourHalfWidthMm) {
+          const u = 1 - distMm / contourHalfWidthMm;
+          const factor = u * u * (3 - 2 * u);
+          contourMask[idx] = factor;
+          heightsMm[idx] += factor * settings.contourHeightMm;
+        }
+      }
+    }
+  }
+
+  // 6. GPX track embossing (Raised Ridge OR V-Shaped Groove) mapped inside the inner window
+  const gpxMask = new Float32Array(count);
+  const gpxTrackIdx = new Int16Array(count).fill(-1);
+  let gpxCoverageCount = 0;
+
+  if (visibleTracks.length > 0 && settings.gpxDepthMm > 0 && settings.gpxWidthMm > 0) {
+    const lonSpan = bounds.east - bounds.west;
+    const latSpan = bounds.north - bounds.south;
+    const radiusMm = Math.max(settings.gpxWidthMm * 0.5, cellSizeMm * 0.9);
+    const radiusSq = radiusMm * radiusMm;
+    const bestDistSq = new Float32Array(count).fill(Number.POSITIVE_INFINITY);
+
+    for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+      const track = tracks[tIdx];
+      if (!track.visible) continue;
+
+      let trackIntersects = false;
+
+      for (const seg of track.segments) {
+        if (seg.length < 2) continue;
+
+        for (let i = 1; i < seg.length; i++) {
+          const p0 = seg[i - 1];
+          const p1 = seg[i];
+
+          const ax = innerMinX + ((p0.lon - bounds.west) / lonSpan) * innerW;
+          const ay = innerMinY + ((p0.lat - bounds.south) / latSpan) * innerD;
+          const bx = innerMinX + ((p1.lon - bounds.west) / lonSpan) * innerW;
+          const by = innerMinY + ((p1.lat - bounds.south) / latSpan) * innerD;
+
+          const segMinX = Math.min(ax, bx) - radiusMm;
+          const segMaxX = Math.max(ax, bx) + radiusMm;
+          const segMinY = Math.min(ay, by) - radiusMm;
+          const segMaxY = Math.max(ay, by) + radiusMm;
+
+          if (segMaxX < innerMinX || segMinX > innerMaxX || segMaxY < innerMinY || segMinY > innerMaxY) {
+            continue;
+          }
+          trackIntersects = true;
+
+          const minC = Math.max(0, Math.floor(Math.max(innerMinX, segMinX) / dxMm));
+          const maxC = Math.min(cols - 1, Math.ceil(Math.min(innerMaxX, segMaxX) / dxMm));
+          const minR = Math.max(0, Math.floor((printDepthMm - Math.min(innerMaxY, segMaxY)) / dyMm));
+          const maxR = Math.min(rows - 1, Math.ceil((printDepthMm - Math.max(innerMinY, segMinY)) / dyMm));
+
+          for (let r = minR; r <= maxR; r++) {
+            const py = printDepthMm - r * dyMm;
+            const rowOff = r * cols;
+            for (let c = minC; c <= maxC; c++) {
+              const idx = rowOff + c;
+              if (frameMask[idx] > 0.05) continue;
+              const px = c * dxMm;
+              const dSq = distSqPointToSegment(px, py, ax, ay, bx, by);
+              if (dSq < radiusSq && dSq < bestDistSq[idx]) {
+                bestDistSq[idx] = dSq;
+                gpxTrackIdx[idx] = tIdx;
+              }
+            }
+          }
+        }
+      }
+
+      if (trackIntersects) gpxCoverageCount++;
+    }
+
+    const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
+    const minSafeGrooveZ = Math.max(1.5, settings.baseThicknessMm * 0.35);
+
+    if (settings.gpxStyle === 'v-groove') {
+      // Exact linear V-shaped cross section matching a 30° engraving bit
+      for (let i = 0; i < count; i++) {
+        const dSq = bestDistSq[i];
+        if (dSq < radiusSq && frameMask[i] <= 0.05) {
+          const normDist = Math.sqrt(dSq) / radiusMm; // 0 at center, 1 at rim
+          const factor = Math.max(0, 1 - normDist);
+          gpxMask[i] = factor;
+          heightsMm[i] = Math.max(minSafeGrooveZ, heightsMm[i] - factor * settings.gpxDepthMm);
+        }
+      }
+    } else {
+      // Raised flat-topped beveled ridge
+      const flatCrownFrac = 0.42;
+      const rampSpan = 1 - flatCrownFrac;
+      for (let i = 0; i < count; i++) {
+        const dSq = bestDistSq[i];
+        if (dSq < radiusSq && frameMask[i] <= 0.05) {
+          const normDist = Math.sqrt(dSq) / radiusMm;
+          let factor: number;
+          if (normDist <= flatCrownFrac) {
+            factor = 1;
+          } else {
+            const u = (1 - normDist) / rampSpan;
+            factor = u * u * (3 - 2 * u);
+          }
+          gpxMask[i] = factor;
+          heightsMm[i] = Math.min(maxAllowedZ, heightsMm[i] + factor * settings.gpxDepthMm);
+        }
+      }
+    }
+  }
+
+  // 7. Apply integral raised frame rim (clamped to <= baseThickness + maxReliefCap)
+  if (settings.frameEnabled && frameWidthMm > 0) {
+    const frameTargetZ =
+      settings.baseThicknessMm + Math.min(maxReliefCap, Math.max(1, settings.frameHeightMm));
+    for (let i = 0; i < count; i++) {
+      const fm = frameMask[i];
+      if (fm > 0) {
+        heightsMm[i] = heightsMm[i] * (1 - fm) + frameTargetZ * fm;
+      }
+    }
+  }
+
+  // Final height & relief stats
+  const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
+  let maxHeightMm = settings.baseThicknessMm;
+  let maxTerrainOnlyMm = settings.baseThicknessMm;
+  for (let i = 0; i < count; i++) {
+    if (heightsMm[i] > maxAllowedZ) {
+      heightsMm[i] = maxAllowedZ;
+    }
+    if (heightsMm[i] > maxHeightMm) maxHeightMm = heightsMm[i];
+    if (frameMask[i] < 0.5 && heightsMm[i] > maxTerrainOnlyMm) {
+      maxTerrainOnlyMm = heightsMm[i];
+    }
+  }
+
+  const actualReliefMm = Math.max(0, maxTerrainOnlyMm - settings.baseThicknessMm);
+
+  return {
+    cols,
+    rows,
+    printWidthMm,
+    printDepthMm,
+    maxHeightMm,
+    actualReliefMm,
+    reliefCapped,
+    minElevM,
+    maxElevM,
+    reliefM,
+    scaleDenominator,
+    heightsMm,
+    elevNorm,
+    waterMask,
+    contourMask,
+    gpxMask,
+    gpxStyle: settings.gpxStyle,
+    gpxTrackIdx,
+    frameMask,
+    gpxCoverageCount,
+  };
+}

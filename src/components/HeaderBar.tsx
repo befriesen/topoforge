@@ -1,0 +1,347 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Box,
+  Columns2,
+  Download,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Mountain,
+  Package,
+  Search,
+  Send,
+  User,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
+import type { AppMode, FamousPlace, GeoBounds, MeshStats, ViewMode } from '../core/types';
+
+interface NominatimResult {
+  place_id: number;
+  display_name: string;
+  lat: string;
+  lon: string;
+  boundingbox?: [string, string, string, string];
+}
+
+interface HeaderBarProps {
+  appMode: AppMode;
+  viewMode: ViewMode;
+  stats: MeshStats | null;
+  lockSquare: boolean;
+  canAct: boolean;
+  orderCount: number;
+  onAppModeChange: (mode: AppMode) => void;
+  onViewModeChange: (mode: ViewMode) => void;
+  onSelectLocation: (bounds: GeoBounds, label: string) => void;
+  onOpenOrderModal: () => void;
+  onOpenOrdersDrawer: () => void;
+  onDownloadStl: () => void;
+}
+
+export function HeaderBar({
+  appMode,
+  viewMode,
+  stats,
+  lockSquare,
+  canAct,
+  orderCount,
+  onAppModeChange,
+  onViewModeChange,
+  onSelectLocation,
+  onOpenOrderModal,
+  onOpenOrdersDrawer,
+  onDownloadStl,
+}: HeaderBarProps) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<NominatimResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(
+          trimmed
+        )}`;
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!resp.ok) throw new Error('Search failed');
+        const json = (await resp.json()) as NominatimResult[];
+        setResults(json);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setResults([]);
+        }
+      } finally {
+        setSearching(false);
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  const handlePickResult = (item: NominatimResult) => {
+    const lat = Number.parseFloat(item.lat);
+    const lon = Number.parseFloat(item.lon);
+    let targetBounds: GeoBounds;
+
+    if (item.boundingbox) {
+      const south = Number.parseFloat(item.boundingbox[0]);
+      const north = Number.parseFloat(item.boundingbox[1]);
+      const west = Number.parseFloat(item.boundingbox[2]);
+      const east = Number.parseFloat(item.boundingbox[3]);
+      const latSpan = north - south;
+      const lonSpan = east - west;
+      if (latSpan > 0.01 && latSpan < 0.45 && lonSpan > 0.01 && lonSpan < 0.6) {
+        targetBounds = { north, south, east, west };
+      } else {
+        targetBounds = createBoundsFromCenter(lat, lon, 12000, 12000);
+      }
+    } else {
+      targetBounds = createBoundsFromCenter(lat, lon, 12000, 12000);
+    }
+
+    if (lockSquare) {
+      const cLat = (targetBounds.north + targetBounds.south) / 2;
+      const cLon = (targetBounds.east + targetBounds.west) / 2;
+      const approxSideM = Math.max(
+        3000,
+        Math.min(35000, (targetBounds.north - targetBounds.south) * 111_000)
+      );
+      targetBounds = createBoundsFromCenter(cLat, cLon, approxSideM, approxSideM);
+    }
+
+    const shortLabel = item.display_name.split(',')[0].trim();
+    setQuery(shortLabel);
+    setOpen(false);
+    onSelectLocation(targetBounds, shortLabel);
+  };
+
+  const handlePickFamous = (place: FamousPlace) => {
+    setQuery(place.name);
+    setOpen(false);
+    onSelectLocation(place.bounds, place.name);
+  };
+
+  const sizeMb = stats ? (stats.stlByteSize / (1024 * 1024)).toFixed(1) : null;
+
+  return (
+    <header className="header-bar">
+      <div className="brand-group">
+        <div className="brand-mark" aria-hidden="true">
+          <Mountain size={18} strokeWidth={2.2} />
+        </div>
+        <div>
+          <h1 className="brand-title">TopoForge</h1>
+          <span className="brand-subtitle">Custom Carved Wood Maps</span>
+        </div>
+      </div>
+
+      <div className="search-container" ref={wrapRef}>
+        <div className="search-input-wrap">
+          {searching ? (
+            <Loader2 size={15} className="search-icon spin" />
+          ) : (
+            <Search size={15} className="search-icon" />
+          )}
+          <input
+            id="location-search-input"
+            type="text"
+            className="search-input"
+            placeholder="Search a peak, park, valley, or trail…"
+            value={query}
+            onFocus={() => setOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              className="search-clear-btn"
+              onClick={() => {
+                setQuery('');
+                setResults([]);
+              }}
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {open && (
+          <div className="search-dropdown" role="listbox">
+            {results.length > 0 && (
+              <>
+                <div className="search-section-label">Search Results</div>
+                {results.map((r) => {
+                  const parts = r.display_name.split(',');
+                  return (
+                    <button
+                      key={r.place_id}
+                      type="button"
+                      className="search-item"
+                      onClick={() => handlePickResult(r)}
+                    >
+                      <MapPin
+                        size={14}
+                        style={{ marginTop: 2, color: 'var(--accent-primary)', flexShrink: 0 }}
+                      />
+                      <span>
+                        <span className="search-item-title">{parts[0]}</span>
+                        <span className="search-item-sub">{parts.slice(1, 4).join(',')}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
+            <div className="search-section-label">Featured Landscapes</div>
+            {FAMOUS_PLACES.map((place) => (
+              <button
+                key={place.name}
+                type="button"
+                className="search-item"
+                onClick={() => handlePickFamous(place)}
+              >
+                <Mountain
+                  size={14}
+                  style={{ marginTop: 2, color: 'var(--accent-trail)', flexShrink: 0 }}
+                />
+                <span>
+                  <span className="search-item-title">{place.name}</span>
+                  <span className="search-item-sub">{place.region}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="header-actions">
+        {/* Customer vs Shop Mode Switcher */}
+        <div className="segmented-group" role="tablist" aria-label="Interface mode">
+          <button
+            type="button"
+            id="mode-customer"
+            className={`segmented-btn ${appMode === 'customer' ? 'active' : ''}`}
+            onClick={() => onAppModeChange('customer')}
+            title="Customer-facing customizer & order submission"
+          >
+            <User size={13} />
+            Customer
+          </button>
+          <button
+            type="button"
+            id="mode-shop"
+            className={`segmented-btn ${appMode === 'shop' ? 'active' : ''}`}
+            onClick={() => onAppModeChange('shop')}
+            title="Shop CNC settings, order queue & STL export"
+          >
+            <Wrench size={13} />
+            Shop
+          </button>
+        </div>
+
+        {/* Viewport Switcher */}
+        <div className="segmented-group" role="tablist" aria-label="Workspace view">
+          <button
+            type="button"
+            id="view-split"
+            className={`segmented-btn ${viewMode === 'split' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('split')}
+          >
+            <Columns2 size={14} />
+            Split
+          </button>
+          <button
+            type="button"
+            id="view-map"
+            className={`segmented-btn ${viewMode === 'map' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('map')}
+          >
+            <MapIcon size={14} />
+            Map
+          </button>
+          <button
+            type="button"
+            id="view-preview"
+            className={`segmented-btn ${viewMode === 'preview' ? 'active' : ''}`}
+            onClick={() => onViewModeChange('preview')}
+          >
+            <Box size={14} />
+            3D
+          </button>
+        </div>
+
+        {appMode === 'customer' ? (
+          <button
+            type="button"
+            id="header-submit-order-btn"
+            className="primary-btn"
+            disabled={!canAct}
+            onClick={onOpenOrderModal}
+          >
+            <Send size={14} />
+            <span>Submit Order</span>
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              id="open-orders-btn"
+              className="secondary-btn"
+              style={{ height: 36, padding: '0 11px' }}
+              onClick={onOpenOrdersDrawer}
+            >
+              <Package size={14} />
+              <span>Orders</span>
+              {orderCount > 0 && <span className="section-count-badge">{orderCount}</span>}
+            </button>
+            <button
+              type="button"
+              id="download-stl-btn"
+              className="primary-btn"
+              disabled={!canAct}
+              onClick={onDownloadStl}
+            >
+              <Download size={15} />
+              <span>Download STL</span>
+              {sizeMb && <span className="btn-size-badge">{sizeMb} MB</span>}
+            </button>
+          </>
+        )}
+      </div>
+    </header>
+  );
+}
