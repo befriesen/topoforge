@@ -3,10 +3,10 @@ import { Lock, X } from 'lucide-react';
 import { adminLogin } from '../core/api/client';
 import { IS_ADMIN_SITE } from '../core/siteMode';
 
-// Fallback SHA-256 of default passcode ("topoforge-cnc") used ONLY on static GitHub Pages builds
+// Fallback SHA-256 of default passcode ("ben") used ONLY on static GitHub Pages builds
 const STATIC_PASSCODE_HASH =
   (import.meta.env.VITE_SHOP_PASSCODE_HASH as string | undefined) ||
-  'd5b1c92c40abcbc1bdc2967b848cc24370608dcafba163aa51c8b02b43971b57';
+  '6700869c8ff7480e34a70a708b028700dbaa3a033b5652b903afe89f49a31456';
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);

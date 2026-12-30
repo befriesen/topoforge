@@ -9,7 +9,7 @@ function getSessionSecret(): string {
 }
 
 function getExpectedPassword(): string {
-  return process.env.ADMIN_PASSWORD || 'topoforge-cnc';
+  return process.env.ADMIN_PASSWORD || 'ben';
 }
 
 export function verifyAdminPassword(candidate: string): boolean {
