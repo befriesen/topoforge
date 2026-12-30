@@ -102,10 +102,21 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
         ]),
     ``,
     `MAP BOUNDS (WGS84)`,
-    `  North: ${order.bounds.north.toFixed(6)}`,
-    `  South: ${order.bounds.south.toFixed(6)}`,
-    `  East:  ${order.bounds.east.toFixed(6)}`,
-    `  West:  ${order.bounds.west.toFixed(6)}`,
+    `  North:    ${order.bounds.north.toFixed(6)}`,
+    `  South:    ${order.bounds.south.toFixed(6)}`,
+    `  East:     ${order.bounds.east.toFixed(6)}`,
+    `  West:     ${order.bounds.west.toFixed(6)}`,
+    `  Rotation: ${order.settings.rotationDeg ?? 0} deg`,
+    ...(order.settings.labelEnabled && order.settings.labelText?.trim()
+      ? [
+          ``,
+          `BOTTOM LABEL PLAQUE`,
+          `  Text:         ${order.settings.labelText.trim()}`,
+          `  Font / Size:  ${order.settings.labelFont} · ${order.settings.labelFontSizeMm.toFixed(1)} mm`,
+          `  Plaque Z:     ${order.settings.labelPlateHeightMm.toFixed(1)} mm above base`,
+          `  Engrave:      ${order.settings.labelEngraveDepthMm.toFixed(1)} mm deep`,
+        ]
+      : []),
     `================================================`,
   ];
 
@@ -131,6 +142,13 @@ export interface SharedDesignDraft {
   gw: number;
   gd: number;
   gsm?: number;
+  rot?: number;
+  le?: boolean;
+  lt?: string;
+  lf?: 'sans' | 'serif' | 'slab' | 'mono';
+  ls?: number;
+  lh?: number;
+  ld?: number;
 }
 
 export function encodeDesignUrl(
@@ -154,6 +172,17 @@ export function encodeDesignUrl(
     gw: Number(settings.gpxWidthMm.toFixed(1)),
     gd: Number(settings.gpxDepthMm.toFixed(1)),
     gsm: settings.gpxSmoothing,
+    ...(settings.rotationDeg ? { rot: Math.round(settings.rotationDeg) } : {}),
+    ...(settings.labelEnabled
+      ? {
+          le: true,
+          lt: settings.labelText,
+          lf: settings.labelFont,
+          ls: Number(settings.labelFontSizeMm.toFixed(1)),
+          lh: Number(settings.labelPlateHeightMm.toFixed(1)),
+          ld: Number(settings.labelEngraveDepthMm.toFixed(1)),
+        }
+      : {}),
   };
   const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(draft))))
     .replace(/\+/g, '-')

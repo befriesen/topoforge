@@ -27,6 +27,7 @@ import { parseGpxText } from './core/gpx/parseGpx';
 import { SAMPLE_RUNDLE_GPX } from './core/gpx/sampleGpx';
 import type { SolidTerrainModel } from './core/mesh/buildSolidMesh';
 import { buildTerrainInWorker } from './core/mesh/meshWorkerClient';
+import { rasterizeLabelHeightfield } from './core/mesh/labelRasterizer';
 import {
   decodeDesignFromHash,
   downloadOrderConfig,
@@ -68,10 +69,17 @@ const INITIAL_SETTINGS: ModelSettings = {
   meshResolution: PRODUCTION_STL_SAMPLES,
   smoothingPasses: 0,
   lockSquare: true,
+  rotationDeg: 0,
   gpxStyle: 'raised',
   gpxWidthMm: 2.0,
   gpxDepthMm: 2.0,
   gpxSmoothing: 3,
+  labelEnabled: false,
+  labelText: '',
+  labelFont: 'sans',
+  labelFontSizeMm: 7.5,
+  labelPlateHeightMm: 5.0,
+  labelEngraveDepthMm: 1.0,
   shadowboxFrame: true,
   frameEnabled: false,
   frameWidthMm: 9,
@@ -257,6 +265,13 @@ export function App() {
           gpxWidthMm: shared.gw,
           gpxDepthMm: shared.gd,
           ...(shared.gsm !== undefined ? { gpxSmoothing: shared.gsm } : {}),
+          ...(shared.rot !== undefined ? { rotationDeg: shared.rot } : {}),
+          ...(shared.le !== undefined ? { labelEnabled: shared.le } : {}),
+          ...(shared.lt !== undefined ? { labelText: shared.lt } : {}),
+          ...(shared.lf !== undefined ? { labelFont: shared.lf } : {}),
+          ...(shared.ls !== undefined ? { labelFontSizeMm: shared.ls } : {}),
+          ...(shared.lh !== undefined ? { labelPlateHeightMm: shared.lh } : {}),
+          ...(shared.ld !== undefined ? { labelEngraveDepthMm: shared.ld } : {}),
         }));
         setFitRequestVersion((v) => v + 1);
       }
@@ -290,7 +305,8 @@ export function App() {
           committedBounds,
           activeSampleRes,
           controller.signal,
-          elevationPref
+          elevationPref,
+          settings.rotationDeg
         );
         if (!controller.signal.aborted) {
           setElevationGrid(grid);
@@ -304,13 +320,13 @@ export function App() {
           setFetchingDem(false);
         }
       }
-    }, 120);
+    }, 150);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [committedBounds, activeSampleRes, elevationPref]);
+  }, [committedBounds, activeSampleRes, elevationPref, settings.rotationDeg]);
 
   // 2. Rebuild watertight CNC solid mesh & 3D preview off-thread in Web Worker
   useEffect(() => {
@@ -320,12 +336,24 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
+        const labelField = settings.labelEnabled
+          ? rasterizeLabelHeightfield({
+              text: settings.labelText,
+              font: settings.labelFont,
+              fontSizeMm: settings.labelFontSizeMm,
+              printWidthMm: settings.outputSizeMm,
+              engraveDepthMm: settings.labelEngraveDepthMm,
+              highRes: previewQuality === 'full',
+            })
+          : null;
+
         const built = await buildTerrainInWorker(
           elevationGrid,
           tracks,
           settings,
           materialMode,
-          appMode === 'shop'
+          appMode === 'shop',
+          labelField
         );
         if (cancelled) {
           built.previewGeometry.dispose();
@@ -365,7 +393,7 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [elevationGrid, tracks, settings, materialMode, appMode]);
+  }, [elevationGrid, tracks, settings, materialMode, appMode, previewQuality]);
 
   useEffect(() => {
     return () => {
@@ -393,14 +421,26 @@ export function App() {
           committedBounds,
           settings.meshResolution,
           undefined,
-          elevationPref
+          elevationPref,
+          settings.rotationDeg
         );
+        const prodLabelField = settings.labelEnabled
+          ? rasterizeLabelHeightfield({
+              text: settings.labelText,
+              font: settings.labelFont,
+              fontSizeMm: settings.labelFontSizeMm,
+              printWidthMm: settings.outputSizeMm,
+              engraveDepthMm: settings.labelEngraveDepthMm,
+              highRes: true,
+            })
+          : null;
         const prodBuilt = await buildTerrainInWorker(
           prodGrid,
           tracks,
           settings,
           materialMode,
-          true
+          true,
+          prodLabelField
         );
         prodBuilt.previewGeometry.dispose();
         modelForExport = prodBuilt;
@@ -459,12 +499,21 @@ export function App() {
     handleDownloadStl,
   ]);
 
-  const handleSettingsChange = useCallback((patch: Partial<ModelSettings>) => {
-    if (patch.verticalExaggeration !== undefined) {
-      autoApplyExagRef.current = false;
-    }
-    setSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const handleSettingsChange = useCallback(
+    (patch: Partial<ModelSettings>) => {
+      if (patch.verticalExaggeration !== undefined) {
+        autoApplyExagRef.current = false;
+      }
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.labelEnabled && !next.labelText.trim() && locationLabel) {
+          next.labelText = locationLabel.slice(0, 36);
+        }
+        return next;
+      });
+    },
+    [locationLabel]
+  );
 
   const handleWoodSpeciesChange = useCallback((species: WoodSpeciesId) => {
     setWoodSpecies(species);
@@ -948,6 +997,8 @@ export function App() {
           <MapPane
             bounds={liveBounds}
             lockSquare={settings.lockSquare}
+            rotationDeg={settings.rotationDeg}
+            labelEnabled={settings.labelEnabled}
             basemap={basemap}
             tracks={tracks}
             fitRequestVersion={fitRequestVersion}
@@ -959,6 +1010,7 @@ export function App() {
               setCommittedBounds(committed);
               setPreviewQuality('fast');
             }}
+            onRotationChange={(deg) => handleSettingsChange({ rotationDeg: deg })}
           />
 
           <Preview3DPane

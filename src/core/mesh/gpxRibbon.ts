@@ -1,3 +1,4 @@
+import { projectGeoToLocalUV } from '../geoRotation';
 import type { GeoBounds, GpxTrack } from '../types';
 
 export interface RibbonSegmentMesh {
@@ -418,6 +419,7 @@ function smoothZProfile(zArr: Float32Array, passes: number): Float32Array {
 export function buildGpxRibbonMeshes(params: {
   tracks: GpxTrack[];
   bounds: GeoBounds;
+  rotationDeg: number;
   cols: number;
   rows: number;
   printWidthMm: number;
@@ -426,6 +428,7 @@ export function buildGpxRibbonMeshes(params: {
   innerMaxX: number;
   innerMinY: number;
   innerMaxY: number;
+  plaqueMinY?: number;
   heightsMm: Float32Array;
   elevNorm: Float32Array;
   ridgeWidthMm: number;
@@ -436,6 +439,7 @@ export function buildGpxRibbonMeshes(params: {
   const {
     tracks,
     bounds,
+    rotationDeg,
     cols,
     rows,
     printWidthMm,
@@ -444,6 +448,7 @@ export function buildGpxRibbonMeshes(params: {
     innerMaxX,
     innerMinY,
     innerMaxY,
+    plaqueMinY = 0,
     heightsMm,
     elevNorm,
     ridgeWidthMm,
@@ -474,17 +479,18 @@ export function buildGpxRibbonMeshes(params: {
   const stepMm = Math.min(0.45, Math.max(0.24, ridgeWidthMm * 0.22));
   const zSmoothPasses = smoothing <= 0 ? 0 : Math.min(6, Math.max(1, Math.round(smoothing * 0.55)));
 
-  // Inset clip box slightly so the ribbon fillet & skirt stay strictly inside stock & frame
+  // Inset clip box slightly so the ribbon fillet & skirt stay strictly inside stock, frame, and above label plaque
+  const effectiveMinY = Math.max(innerMinY, plaqueMinY);
   const clipMargin = Math.min(hw * 0.8, Math.min(innerW, innerD) * 0.08);
   const clipMinX = innerMinX + clipMargin;
   const clipMaxX = innerMaxX - clipMargin;
-  const clipMinY = innerMinY + clipMargin;
+  const clipMinY = effectiveMinY + clipMargin;
   const clipMaxY = innerMaxY - clipMargin;
 
   // Hard clamp for outer vertices so nothing ever protrudes past the stock boundary
   const clampMinX = Math.max(0.05, innerMinX);
   const clampMaxX = Math.min(printWidthMm - 0.05, innerMaxX);
-  const clampMinY = Math.max(0.05, innerMinY);
+  const clampMinY = Math.max(0.05, effectiveMinY);
   const clampMaxY = Math.min(printDepthMm - 0.05, innerMaxY);
 
   const clampX = (x: number) => Math.max(clampMinX, Math.min(clampMaxX, x));
@@ -501,9 +507,10 @@ export function buildGpxRibbonMeshes(params: {
 
       const projected: Pt2[] = new Array(seg.length);
       for (let i = 0; i < seg.length; i++) {
+        const { u, v } = projectGeoToLocalUV(seg[i].lat, seg[i].lon, bounds, rotationDeg);
         projected[i] = {
-          x: innerMinX + ((seg[i].lon - bounds.west) / lonSpan) * innerW,
-          y: innerMinY + ((seg[i].lat - bounds.south) / latSpan) * innerD,
+          x: innerMinX + u * innerW,
+          y: innerMinY + v * innerD,
         };
       }
 

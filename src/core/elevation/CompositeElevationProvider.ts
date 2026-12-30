@@ -1,4 +1,5 @@
 import type { ElevationGrid, ElevationSourcePreference, GeoBounds } from '../types';
+import { getRotatedBoundingBox, resampleRotatedGrid } from '../geoRotation';
 import type { ElevationProvider } from './ElevationProvider';
 import { isInCanadaCoverage, NrcanHrdemElevationProvider } from './NrcanHrdemElevationProvider';
 import { TerrariumElevationProvider } from './TerrariumElevationProvider';
@@ -83,7 +84,7 @@ export class CompositeElevationProvider implements ElevationProvider {
     return this.fillGapsWithBaseline(primary, baseGrid);
   }
 
-  async fetchElevationGrid(
+  private async fetchAxisAligned(
     bounds: GeoBounds,
     targetMaxSamples: number,
     signal?: AbortSignal,
@@ -125,6 +126,23 @@ export class CompositeElevationProvider implements ElevationProvider {
 
     // Global ~30m fallback
     return this.terrarium.fetchElevationGrid(bounds, targetMaxSamples, signal);
+  }
+
+  async fetchElevationGrid(
+    bounds: GeoBounds,
+    targetMaxSamples: number,
+    signal?: AbortSignal,
+    preference: ElevationSourcePreference = 'auto',
+    rotationDeg = 0
+  ): Promise<ElevationGrid> {
+    if (!rotationDeg || Math.abs(rotationDeg) < 0.01) {
+      return this.fetchAxisAligned(bounds, targetMaxSamples, signal, preference);
+    }
+
+    const aabb = getRotatedBoundingBox(bounds, rotationDeg);
+    const oversampled = Math.min(520, Math.ceil(targetMaxSamples * 1.25));
+    const aabbGrid = await this.fetchAxisAligned(aabb, oversampled, signal, preference);
+    return resampleRotatedGrid(aabbGrid, bounds, rotationDeg, targetMaxSamples);
   }
 }
 

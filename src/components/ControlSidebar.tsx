@@ -16,6 +16,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
+import {
+  LABEL_FONTS,
+  MAX_LABEL_FONT_MM,
+  MIN_LABEL_FONT_MM,
+} from '../core/mesh/labelRasterizer';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { IS_DIRECT_SITE, IS_ETSY_SITE, IS_STATIC_SITE } from '../core/siteMode';
 import type {
@@ -23,6 +28,7 @@ import type {
   ElevationSourcePreference,
   GeoBounds,
   GpxTrack,
+  LabelFontId,
   MeshStats,
   ModelSettings,
   PreviewMaterialMode,
@@ -99,6 +105,7 @@ export function ControlSidebar({
   const [openSections, setOpenSections] = useState({
     woodAndFrame: true,
     gpx: true,
+    label: true,
     relief: true,
     cncShop: true,
   });
@@ -402,7 +409,158 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 3. Terrain & relief */}
+        {/* 3. Bottom engraved label plaque */}
+        <div className="control-section">
+          <button
+            type="button"
+            className="section-header-btn"
+            onClick={() => toggleSection('label')}
+            aria-expanded={openSections.label}
+          >
+            <span className="section-header-left">
+              <span>Bottom label</span>
+              {settings.labelEnabled && <span className="section-count-badge">On</span>}
+            </span>
+            {openSections.label ? (
+              <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            )}
+          </button>
+
+          {openSections.label && (
+            <div className="section-body">
+              <div className="toggle-row">
+                <div className="toggle-label-group">
+                  <span className="field-label">Engraved label plaque</span>
+                  <span className="field-hint">Flat raised or recessed strip at bottom</span>
+                </div>
+                <button
+                  type="button"
+                  id="toggle-bottom-label"
+                  role="switch"
+                  aria-checked={settings.labelEnabled}
+                  className={`toggle-switch ${settings.labelEnabled ? 'on' : ''}`}
+                  onClick={() => onSettingsChange({ labelEnabled: !settings.labelEnabled })}
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+
+              {settings.labelEnabled && (
+                <>
+                  <div className="field-row">
+                    <label htmlFor="input-label-text" className="field-label">
+                      Label text
+                    </label>
+                    <input
+                      id="input-label-text"
+                      type="text"
+                      className="text-input"
+                      maxLength={36}
+                      placeholder="e.g. Mount Rundle"
+                      value={settings.labelText}
+                      onChange={(e) => onSettingsChange({ labelText: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="field-row">
+                    <span className="field-label">Font</span>
+                    <div className="source-grid">
+                      {(Object.keys(LABEL_FONTS) as LabelFontId[]).map((fontId) => (
+                        <button
+                          key={fontId}
+                          type="button"
+                          id={`label-font-${fontId}`}
+                          className={`secondary-btn ${settings.labelFont === fontId ? 'active' : ''}`}
+                          style={{ fontFamily: LABEL_FONTS[fontId].cssFamily }}
+                          onClick={() => onSettingsChange({ labelFont: fontId })}
+                        >
+                          {LABEL_FONTS[fontId].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-label-size" className="field-label">
+                        Text size
+                      </label>
+                      <span className="field-value">{settings.labelFontSizeMm.toFixed(1)} mm</span>
+                    </div>
+                    <input
+                      id="slider-label-size"
+                      type="range"
+                      className="studio-slider"
+                      min={MIN_LABEL_FONT_MM}
+                      max={MAX_LABEL_FONT_MM}
+                      step={0.5}
+                      value={settings.labelFontSizeMm}
+                      onChange={(e) =>
+                        onSettingsChange({ labelFontSizeMm: Number(e.target.value) })
+                      }
+                    />
+                    <p className="field-hint">
+                      Min {MIN_LABEL_FONT_MM.toFixed(1)} mm for clean 0.3 mm bit engraving
+                    </p>
+                  </div>
+
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-label-height" className="field-label">
+                        Plaque height
+                      </label>
+                      <span className="field-value">
+                        {settings.labelPlateHeightMm.toFixed(1)} mm
+                      </span>
+                    </div>
+                    <input
+                      id="slider-label-height"
+                      type="range"
+                      className="studio-slider"
+                      min={1.0}
+                      max={settings.maxReliefMm}
+                      step={0.5}
+                      value={Math.min(settings.labelPlateHeightMm, settings.maxReliefMm)}
+                      onChange={(e) =>
+                        onSettingsChange({ labelPlateHeightMm: Number(e.target.value) })
+                      }
+                    />
+                    <p className="field-hint">
+                      Slide lower to recess into terrain, higher to raise above
+                    </p>
+                  </div>
+
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-label-depth" className="field-label">
+                        Engrave depth
+                      </label>
+                      <span className="field-value">
+                        {settings.labelEngraveDepthMm.toFixed(1)} mm
+                      </span>
+                    </div>
+                    <input
+                      id="slider-label-depth"
+                      type="range"
+                      className="studio-slider"
+                      min={0.6}
+                      max={1.8}
+                      step={0.1}
+                      value={settings.labelEngraveDepthMm}
+                      onChange={(e) =>
+                        onSettingsChange({ labelEngraveDepthMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 4. Terrain & relief */}
         <div className="control-section">
           <button
             type="button"
@@ -422,6 +580,36 @@ export function ControlSidebar({
 
           {openSections.relief && (
             <div className="section-body">
+              <div className="field-row">
+                <div className="field-label-row">
+                  <label htmlFor="slider-rotation" className="field-label">
+                    Map rotation
+                  </label>
+                  <span className="field-value">
+                    {Math.round(settings.rotationDeg)}°
+                    {settings.rotationDeg !== 0 && (
+                      <button
+                        type="button"
+                        className="inline-reset-btn"
+                        onClick={() => onSettingsChange({ rotationDeg: 0 })}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <input
+                  id="slider-rotation"
+                  type="range"
+                  className="studio-slider"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={settings.rotationDeg}
+                  onChange={(e) => onSettingsChange({ rotationDeg: Number(e.target.value) })}
+                />
+              </div>
+
               {(appMode === 'shop' || IS_STATIC_SITE) && (
                 <div className="field-row">
                   <div className="field-label-row">

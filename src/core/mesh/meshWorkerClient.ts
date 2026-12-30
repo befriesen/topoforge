@@ -1,4 +1,10 @@
-import type { ElevationGrid, GpxTrack, ModelSettings, PreviewMaterialMode } from '../types';
+import type {
+  ElevationGrid,
+  GpxTrack,
+  LabelHeightfield,
+  ModelSettings,
+  PreviewMaterialMode,
+} from '../types';
 import { hydrateSolidModel, type SolidMeshRawData, type SolidTerrainModel } from './buildSolidMesh';
 
 let workerInstance: Worker | null = null;
@@ -22,7 +28,8 @@ export function buildTerrainInWorker(
   tracks: GpxTrack[],
   settings: ModelSettings,
   materialMode: PreviewMaterialMode,
-  includeStlBuffers: boolean
+  includeStlBuffers: boolean,
+  labelField: LabelHeightfield | null = null
 ): Promise<SolidTerrainModel> {
   const requestId = ++seq;
   const worker = getWorker();
@@ -54,6 +61,7 @@ export function buildTerrainInWorker(
       settings,
       materialMode,
       includeStlBuffers,
+      labelField,
     });
   });
 }

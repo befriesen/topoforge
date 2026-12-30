@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Map as MapIcon } from 'lucide-react';
+import { Map as MapIcon, RotateCcw, RotateCw } from 'lucide-react';
 import {
   boundsDimensionsMeters,
   clampLat,
@@ -9,11 +9,19 @@ import {
   formatDistance,
   normalizeLon,
 } from '../core/geo';
+import {
+  getBoundsMetrics,
+  getRotatedBoxCorners,
+  localMetersToGeo,
+  projectGeoToLocalUV,
+} from '../core/geoRotation';
 import type { BasemapId, GeoBounds, GpxTrack } from '../core/types';
 
 interface MapPaneProps {
   bounds: GeoBounds;
   lockSquare: boolean;
+  rotationDeg: number;
+  labelEnabled: boolean;
   basemap: BasemapId;
   tracks: GpxTrack[];
   fitRequestVersion: number;
@@ -21,6 +29,7 @@ interface MapPaneProps {
   onBasemapChange: (basemap: BasemapId) => void;
   onBoundsLiveChange: (bounds: GeoBounds) => void;
   onBoundsCommit: (bounds: GeoBounds) => void;
+  onRotationChange: (deg: number) => void;
 }
 
 const BASEMAP_CONFIGS: Record<
@@ -60,7 +69,6 @@ const WORLD_OUTER_RING: L.LatLngExpression[] = [
   [89.9, -180],
 ];
 
-const MIN_SPAN_DEG = 0.002; // ~200m minimum box
 
 function createCornerIcon(cursor: string): L.DivIcon {
   return L.divIcon({
@@ -89,59 +97,77 @@ function createCenterIcon(): L.DivIcon {
   });
 }
 
-/** Resize bounds from an anchored corner while enforcing 1:1 ground square if lockSquare is true */
-function resizeFromCorner(
-  anchorLat: number,
-  anchorLon: number,
+/**
+ * Resize a rotated selection box from a corner or edge in its rotated local metric frame.
+ */
+function resizeRotatedBox(
+  sb: GeoBounds,
+  rotationDeg: number,
   dragLat: number,
   dragLon: number,
-  isNorthDrag: boolean,
-  isEastDrag: boolean,
+  sideX: -1 | 0 | 1,
+  sideY: -1 | 0 | 1,
   lockSquare: boolean
 ): GeoBounds {
-  let lat = clampLat(dragLat);
-  let lon = normalizeLon(dragLon);
+  const { widthMeters, heightMeters } = getBoundsMetrics(sb);
+  const { u, v } = projectGeoToLocalUV(dragLat, dragLon, sb, rotationDeg);
+  const dragX = (u - 0.5) * widthMeters;
+  const dragY = (v - 0.5) * heightMeters;
 
-  if (isNorthDrag && lat < anchorLat + MIN_SPAN_DEG) lat = anchorLat + MIN_SPAN_DEG;
-  if (!isNorthDrag && lat > anchorLat - MIN_SPAN_DEG) lat = anchorLat - MIN_SPAN_DEG;
-  if (isEastDrag && lon < anchorLon + MIN_SPAN_DEG) lon = anchorLon + MIN_SPAN_DEG;
-  if (!isEastDrag && lon > anchorLon - MIN_SPAN_DEG) lon = anchorLon - MIN_SPAN_DEG;
+  const minSide = 250;
+  let minX = -widthMeters * 0.5;
+  let maxX = widthMeters * 0.5;
+  let minY = -heightMeters * 0.5;
+  let maxY = heightMeters * 0.5;
 
-  if (!lockSquare) {
-    return {
-      north: isNorthDrag ? lat : anchorLat,
-      south: isNorthDrag ? anchorLat : lat,
-      east: isEastDrag ? lon : anchorLon,
-      west: isEastDrag ? anchorLon : lon,
-    };
+  if (sideX === -1) minX = Math.min(maxX - minSide, dragX);
+  if (sideX === 1) maxX = Math.max(minX + minSide, dragX);
+  if (sideY === -1) minY = Math.min(maxY - minSide, dragY);
+  if (sideY === 1) maxY = Math.max(minY + minSide, dragY);
+
+  let newW = Math.max(minSide, maxX - minX);
+  let newH = Math.max(minSide, maxY - minY);
+
+  if (lockSquare) {
+    const side =
+      sideX !== 0 && sideY !== 0
+        ? (newW + newH) * 0.5
+        : sideX !== 0
+          ? newW
+          : newH;
+    if (sideX === -1) minX = maxX - side;
+    else if (sideX === 1) maxX = minX + side;
+    else {
+      minX = -side * 0.5;
+      maxX = side * 0.5;
+    }
+    if (sideY === -1) minY = maxY - side;
+    else if (sideY === 1) maxY = minY + side;
+    else {
+      minY = -side * 0.5;
+      maxY = side * 0.5;
+    }
+    newW = side;
+    newH = side;
   }
 
-  // Enforce 1:1 ground square in meters anchored at (anchorLat, anchorLon)
-  const rawBounds: GeoBounds = {
-    north: isNorthDrag ? lat : anchorLat,
-    south: isNorthDrag ? anchorLat : lat,
-    east: isEastDrag ? lon : anchorLon,
-    west: isEastDrag ? anchorLon : lon,
-  };
-  const { widthMeters, heightMeters } = boundsDimensionsMeters(rawBounds);
-  const sideM = Math.max(250, (widthMeters + heightMeters) / 2);
+  const shiftX = (minX + maxX) * 0.5;
+  const shiftY = (minY + maxY) * 0.5;
+  const newCenter = localMetersToGeo(shiftX, shiftY, sb, rotationDeg);
 
-  // Compute lat/lon span corresponding to sideM at anchor latitude
-  const temp = createBoundsFromCenter(anchorLat, anchorLon, sideM, sideM);
-  const latSpan = temp.north - temp.south;
-  const lonSpan = temp.east - temp.west;
-
-  return {
-    north: clampLat(isNorthDrag ? anchorLat + latSpan : anchorLat),
-    south: clampLat(isNorthDrag ? anchorLat : anchorLat - latSpan),
-    east: normalizeLon(isEastDrag ? anchorLon + lonSpan : anchorLon),
-    west: normalizeLon(isEastDrag ? anchorLon : anchorLon - lonSpan),
-  };
+  return createBoundsFromCenter(
+    clampLat(newCenter.lat),
+    normalizeLon(newCenter.lon),
+    newW,
+    newH
+  );
 }
 
 export function MapPane({
   bounds,
   lockSquare,
+  rotationDeg,
+  labelEnabled,
   basemap,
   tracks,
   fitRequestVersion,
@@ -149,12 +175,14 @@ export function MapPane({
   onBasemapChange,
   onBoundsLiveChange,
   onBoundsCommit,
+  onRotationChange,
 }: MapPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const maskPolygonRef = useRef<L.Polygon | null>(null);
-  const rectRef = useRef<L.Rectangle | null>(null);
+  const rectRef = useRef<L.Polygon | null>(null);
+  const bottomStripRef = useRef<L.Polygon | null>(null);
   const gpxLayerGroupRef = useRef<L.LayerGroup | null>(null);
 
   const handlesRef = useRef<{
@@ -174,38 +202,58 @@ export function MapPane({
   boundsRef.current = bounds;
   const lockSquareRef = useRef(lockSquare);
   lockSquareRef.current = lockSquare;
+  const rotationRef = useRef(rotationDeg);
+  rotationRef.current = rotationDeg;
+  const labelEnabledRef = useRef(labelEnabled);
+  labelEnabledRef.current = labelEnabled;
   const callbacksRef = useRef({ onBoundsLiveChange, onBoundsCommit });
   callbacksRef.current = { onBoundsLiveChange, onBoundsCommit };
 
   const draggingRef = useRef(false);
   const dragStartRef = useRef<{ startBounds: GeoBounds; startLatLng: L.LatLng } | null>(null);
 
-  // Sync visual geometry of mask, rectangle, and all 9 handles
-  const syncSelectionGeometry = (b: GeoBounds) => {
-    const innerHole: L.LatLngExpression[] = [
-      [b.south, b.west],
-      [b.north, b.west],
-      [b.north, b.east],
-      [b.south, b.east],
+  // Sync visual geometry of mask, rotated polygon, bottom indicator, and all 9 handles
+  const syncSelectionGeometry = (b: GeoBounds, rot = rotationRef.current) => {
+    const [nwC, neC, seC, swC] = getRotatedBoxCorners(b, rot);
+    const ring: L.LatLngExpression[] = [
+      [nwC.lat, nwC.lon],
+      [neC.lat, neC.lon],
+      [seC.lat, seC.lon],
+      [swC.lat, swC.lon],
     ];
-    maskPolygonRef.current?.setLatLngs([WORLD_OUTER_RING, innerHole]);
-    rectRef.current?.setBounds([
-      [b.south, b.west],
-      [b.north, b.east],
+    maskPolygonRef.current?.setLatLngs([WORLD_OUTER_RING, [ring[3], ring[0], ring[1], ring[2]]]);
+    rectRef.current?.setLatLngs(ring);
+
+    // Highlight bottom edge (or bottom 13% strip when engraved label plaque is active)
+    const { widthMeters, heightMeters } = getBoundsMetrics(b);
+    const hw = widthMeters * 0.5;
+    const hh = heightMeters * 0.5;
+    const stripFrac = labelEnabledRef.current ? 0.14 : 0.035;
+    const stripTopY = -hh + heightMeters * stripFrac;
+    const stripTL = localMetersToGeo(-hw, stripTopY, b, rot);
+    const stripTR = localMetersToGeo(hw, stripTopY, b, rot);
+    bottomStripRef.current?.setLatLngs([
+      [stripTL.lat, stripTL.lon],
+      [stripTR.lat, stripTR.lon],
+      [seC.lat, seC.lon],
+      [swC.lat, swC.lon],
     ]);
+    bottomStripRef.current?.setStyle({
+      fillOpacity: labelEnabledRef.current ? 0.24 : 0.42,
+    });
 
     const h = handlesRef.current;
     if (!h) return;
     const midLat = (b.north + b.south) / 2;
     const midLon = (b.east + b.west) / 2;
-    h.nw.setLatLng([b.north, b.west]);
-    h.ne.setLatLng([b.north, b.east]);
-    h.sw.setLatLng([b.south, b.west]);
-    h.se.setLatLng([b.south, b.east]);
-    h.n.setLatLng([b.north, midLon]);
-    h.s.setLatLng([b.south, midLon]);
-    h.e.setLatLng([midLat, b.east]);
-    h.w.setLatLng([midLat, b.west]);
+    h.nw.setLatLng([nwC.lat, nwC.lon]);
+    h.ne.setLatLng([neC.lat, neC.lon]);
+    h.sw.setLatLng([swC.lat, swC.lon]);
+    h.se.setLatLng([seC.lat, seC.lon]);
+    h.n.setLatLng([(nwC.lat + neC.lat) / 2, (nwC.lon + neC.lon) / 2]);
+    h.s.setLatLng([(swC.lat + seC.lat) / 2, (swC.lon + seC.lon) / 2]);
+    h.e.setLatLng([(neC.lat + seC.lat) / 2, (neC.lon + seC.lon) / 2]);
+    h.w.setLatLng([(nwC.lat + swC.lat) / 2, (nwC.lon + swC.lon) / 2]);
     h.center.setLatLng([midLat, midLon]);
   };
 
@@ -229,39 +277,39 @@ export function MapPane({
       { padding: [64, 64] }
     );
 
+    const [nw0, ne0, se0, sw0] = getRotatedBoxCorners(initial, rotationRef.current);
+    const initialRing: L.LatLngExpression[] = [
+      [nw0.lat, nw0.lon],
+      [ne0.lat, ne0.lon],
+      [se0.lat, se0.lon],
+      [sw0.lat, sw0.lon],
+    ];
+
     // Exterior darkened mask polygon
-    const mask = L.polygon(
-      [
-        WORLD_OUTER_RING,
-        [
-          [initial.south, initial.west],
-          [initial.north, initial.west],
-          [initial.north, initial.east],
-          [initial.south, initial.east],
-        ],
-      ],
-      {
-        color: 'transparent',
-        fillColor: '#14191f',
-        fillOpacity: 0.32,
-        interactive: false,
-      }
-    ).addTo(map);
+    const mask = L.polygon([WORLD_OUTER_RING, [initialRing[3], initialRing[0], initialRing[1], initialRing[2]]], {
+      color: 'transparent',
+      fillColor: '#14191f',
+      fillOpacity: 0.32,
+      interactive: false,
+    }).addTo(map);
     maskPolygonRef.current = mask;
 
-    // Crisp selection rectangle border
-    const rect = L.rectangle(
-      [
-        [initial.south, initial.west],
-        [initial.north, initial.east],
-      ],
-      {
-        color: '#1b4d3e',
-        weight: 2,
-        fill: false,
-        interactive: false,
-      }
-    ).addTo(map);
+    // Bottom edge / label plaque orientation indicator
+    const bottomStrip = L.polygon(initialRing, {
+      color: 'transparent',
+      fillColor: '#1b4d3e',
+      fillOpacity: 0.24,
+      interactive: false,
+    }).addTo(map);
+    bottomStripRef.current = bottomStrip;
+
+    // Crisp selection polygon border
+    const rect = L.polygon(initialRing, {
+      color: '#1b4d3e',
+      weight: 2,
+      fill: false,
+      interactive: false,
+    }).addTo(map);
     rectRef.current = rect;
 
     // GPX overlay layer group
@@ -272,43 +320,43 @@ export function MapPane({
     const midLat = (initial.north + initial.south) / 2;
     const midLon = (initial.east + initial.west) / 2;
 
-    const nw = L.marker([initial.north, initial.west], {
+    const nw = L.marker([nw0.lat, nw0.lon], {
       draggable: true,
       icon: createCornerIcon('nwse-resize'),
       zIndexOffset: 300,
     }).addTo(map);
-    const ne = L.marker([initial.north, initial.east], {
+    const ne = L.marker([ne0.lat, ne0.lon], {
       draggable: true,
       icon: createCornerIcon('nesw-resize'),
       zIndexOffset: 300,
     }).addTo(map);
-    const sw = L.marker([initial.south, initial.west], {
+    const sw = L.marker([sw0.lat, sw0.lon], {
       draggable: true,
       icon: createCornerIcon('nesw-resize'),
       zIndexOffset: 300,
     }).addTo(map);
-    const se = L.marker([initial.south, initial.east], {
+    const se = L.marker([se0.lat, se0.lon], {
       draggable: true,
       icon: createCornerIcon('nwse-resize'),
       zIndexOffset: 300,
     }).addTo(map);
 
-    const n = L.marker([initial.north, midLon], {
+    const n = L.marker([(nw0.lat + ne0.lat) / 2, (nw0.lon + ne0.lon) / 2], {
       draggable: true,
       icon: createEdgeIcon(true),
       zIndexOffset: 250,
     }).addTo(map);
-    const s = L.marker([initial.south, midLon], {
+    const s = L.marker([(sw0.lat + se0.lat) / 2, (sw0.lon + se0.lon) / 2], {
       draggable: true,
       icon: createEdgeIcon(true),
       zIndexOffset: 250,
     }).addTo(map);
-    const e = L.marker([midLat, initial.east], {
+    const e = L.marker([(ne0.lat + se0.lat) / 2, (ne0.lon + se0.lon) / 2], {
       draggable: true,
       icon: createEdgeIcon(false),
       zIndexOffset: 250,
     }).addTo(map);
-    const w = L.marker([midLat, initial.west], {
+    const w = L.marker([(nw0.lat + sw0.lat) / 2, (nw0.lon + sw0.lon) / 2], {
       draggable: true,
       icon: createEdgeIcon(false),
       zIndexOffset: 250,
@@ -322,6 +370,7 @@ export function MapPane({
     }).addTo(map);
 
     handlesRef.current = { nw, ne, sw, se, n, s, e, w, center };
+    syncSelectionGeometry(initial, rotationRef.current);
 
     const bindHandle = (
       marker: L.Marker,
@@ -343,7 +392,7 @@ export function MapPane({
           dragStartRef.current.startLatLng
         );
         boundsRef.current = next;
-        syncSelectionGeometry(next);
+        syncSelectionGeometry(next, rotationRef.current);
         callbacksRef.current.onBoundsLiveChange(next);
       });
 
@@ -354,53 +403,33 @@ export function MapPane({
       });
     };
 
-    // Corner handles
+    // Corner handles (rotation-aware)
     bindHandle(nw, (ll, sb) =>
-      resizeFromCorner(sb.south, sb.east, ll.lat, ll.lng, true, false, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 1, lockSquareRef.current)
     );
     bindHandle(ne, (ll, sb) =>
-      resizeFromCorner(sb.south, sb.west, ll.lat, ll.lng, true, true, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 1, lockSquareRef.current)
     );
     bindHandle(sw, (ll, sb) =>
-      resizeFromCorner(sb.north, sb.east, ll.lat, ll.lng, false, false, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, -1, lockSquareRef.current)
     );
     bindHandle(se, (ll, sb) =>
-      resizeFromCorner(sb.north, sb.west, ll.lat, ll.lng, false, true, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, -1, lockSquareRef.current)
     );
 
-    // Edge handles
-    bindHandle(n, (ll, sb) => {
-      const north = Math.max(sb.south + MIN_SPAN_DEG, clampLat(ll.lat));
-      if (!lockSquareRef.current) return { ...sb, north };
-      const { heightMeters } = boundsDimensionsMeters({ ...sb, north });
-      const cLat = (north + sb.south) / 2;
-      const cLon = (sb.east + sb.west) / 2;
-      return createBoundsFromCenter(cLat, cLon, heightMeters, heightMeters);
-    });
-    bindHandle(s, (ll, sb) => {
-      const south = Math.min(sb.north - MIN_SPAN_DEG, clampLat(ll.lat));
-      if (!lockSquareRef.current) return { ...sb, south };
-      const { heightMeters } = boundsDimensionsMeters({ ...sb, south });
-      const cLat = (sb.north + south) / 2;
-      const cLon = (sb.east + sb.west) / 2;
-      return createBoundsFromCenter(cLat, cLon, heightMeters, heightMeters);
-    });
-    bindHandle(e, (ll, sb) => {
-      const east = Math.max(sb.west + MIN_SPAN_DEG, normalizeLon(ll.lng));
-      if (!lockSquareRef.current) return { ...sb, east };
-      const { widthMeters } = boundsDimensionsMeters({ ...sb, east });
-      const cLat = (sb.north + sb.south) / 2;
-      const cLon = (east + sb.west) / 2;
-      return createBoundsFromCenter(cLat, cLon, widthMeters, widthMeters);
-    });
-    bindHandle(w, (ll, sb) => {
-      const west = Math.min(sb.east - MIN_SPAN_DEG, normalizeLon(ll.lng));
-      if (!lockSquareRef.current) return { ...sb, west };
-      const { widthMeters } = boundsDimensionsMeters({ ...sb, west });
-      const cLat = (sb.north + sb.south) / 2;
-      const cLon = (sb.east + west) / 2;
-      return createBoundsFromCenter(cLat, cLon, widthMeters, widthMeters);
-    });
+    // Edge handles (rotation-aware)
+    bindHandle(n, (ll, sb) =>
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, 1, lockSquareRef.current)
+    );
+    bindHandle(s, (ll, sb) =>
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, -1, lockSquareRef.current)
+    );
+    bindHandle(e, (ll, sb) =>
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 0, lockSquareRef.current)
+    );
+    bindHandle(w, (ll, sb) =>
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 0, lockSquareRef.current)
+    );
 
     // Center pan handle (preserves ground width/height in meters cleanly across latitudes)
     bindHandle(center, (ll, sb, startLl) => {
@@ -442,12 +471,12 @@ export function MapPane({
     tileLayerRef.current = layer;
   }, [basemap]);
 
-  // Sync external bounds updates (e.g., square toggle, search, auto-frame GPX)
+  // Sync external bounds, rotation, or label updates
   useEffect(() => {
     if (!draggingRef.current) {
-      syncSelectionGeometry(bounds);
+      syncSelectionGeometry(bounds, rotationDeg);
     }
-  }, [bounds]);
+  }, [bounds, rotationDeg, labelEnabled]);
 
   // Fit viewport smoothly on explicit search / preset / auto-frame actions
   useEffect(() => {
@@ -570,6 +599,39 @@ export function MapPane({
           <span>
             {centerLat.toFixed(4)}°, {centerLon.toFixed(4)}°
           </span>
+        </div>
+
+        <div className="floating-group" aria-label="Rotate map selection">
+          <button
+            type="button"
+            className="floating-btn"
+            title="Rotate counter-clockwise 15°"
+            onClick={() => {
+              const next = ((((rotationDeg - 15) + 180) % 360) + 360) % 360 - 180;
+              onRotationChange(next === -180 ? 180 : next);
+            }}
+          >
+            <RotateCcw size={13} strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            className={`floating-btn ${rotationDeg !== 0 ? 'active' : ''}`}
+            title="Reset rotation to 0°"
+            onClick={() => onRotationChange(0)}
+          >
+            {Math.round(rotationDeg)}°
+          </button>
+          <button
+            type="button"
+            className="floating-btn"
+            title="Rotate clockwise 15°"
+            onClick={() => {
+              const next = ((((rotationDeg + 15) + 180) % 360) + 360) % 360 - 180;
+              onRotationChange(next === -180 ? 180 : next);
+            }}
+          >
+            <RotateCw size={13} strokeWidth={1.7} />
+          </button>
         </div>
       </div>
     </section>

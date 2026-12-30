@@ -1,4 +1,10 @@
-import type { ElevationGrid, GpxTrack, ModelSettings, PreviewMaterialMode } from '../types';
+import type {
+  ElevationGrid,
+  GpxTrack,
+  LabelHeightfield,
+  ModelSettings,
+  PreviewMaterialMode,
+} from '../types';
 import { buildSolidMeshRaw } from './buildSolidMesh';
 import { processTerrain } from './terrainProcessor';
 
@@ -9,12 +15,14 @@ export interface MeshWorkerRequest {
   settings: ModelSettings;
   materialMode: PreviewMaterialMode;
   includeStlBuffers: boolean;
+  labelField?: LabelHeightfield | null;
 }
 
 self.onmessage = (event: MessageEvent<MeshWorkerRequest>) => {
-  const { requestId, grid, tracks, settings, materialMode, includeStlBuffers } = event.data;
+  const { requestId, grid, tracks, settings, materialMode, includeStlBuffers, labelField } =
+    event.data;
   try {
-    const processed = processTerrain(grid, tracks, settings);
+    const processed = processTerrain(grid, tracks, settings, labelField ?? null);
     const raw = buildSolidMeshRaw(processed, tracks, materialMode);
 
     // Never send STL geometry buffers back when running in customer mode

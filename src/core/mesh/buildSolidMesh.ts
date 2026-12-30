@@ -120,18 +120,45 @@ export function buildSolidMeshRaw(
   tracks: GpxTrack[],
   materialMode: PreviewMaterialMode
 ): SolidMeshRawData {
-  const { cols, rows, printWidthMm, printDepthMm, heightsMm } = terrain;
+  const { cols, rows, printWidthMm, printDepthMm, heightsMm, plaque } = terrain;
   const dx = cols > 1 ? printWidthMm / (cols - 1) : printWidthMm;
   const dy = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
 
+  const terrainRows = plaque ? plaque.splitRow + 1 : rows;
+  const terrainTopVertCount = terrainRows * cols;
+  const pCols = plaque ? plaque.cols : 0;
+  const pRows = plaque ? plaque.rows : 0;
+  const plaqueVertStart = terrainTopVertCount;
+  const plaqueVertCount = plaque ? pRows * pCols : 0;
+
+  // Build CCW outer perimeter ring around the combined top surface (viewed from +Z)
   const perimeterTopIndices: number[] = [];
-  for (let c = cols - 1; c >= 1; c--) perimeterTopIndices.push(c);
-  for (let r = 0; r < rows - 1; r++) perimeterTopIndices.push(r * cols);
-  for (let c = 0; c < cols - 1; c++) perimeterTopIndices.push((rows - 1) * cols + c);
-  for (let r = rows - 1; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
+  if (!plaque) {
+    for (let c = cols - 1; c >= 1; c--) perimeterTopIndices.push(c);
+    for (let r = 0; r < rows - 1; r++) perimeterTopIndices.push(r * cols);
+    for (let c = 0; c < cols - 1; c++) perimeterTopIndices.push((rows - 1) * cols + c);
+    for (let r = rows - 1; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
+  } else {
+    // 1. North edge of terrain (east -> west)
+    for (let c = cols - 1; c >= 1; c--) perimeterTopIndices.push(c);
+    // 2. West edge of terrain (north -> seam)
+    for (let r = 0; r < terrainRows; r++) perimeterTopIndices.push(r * cols);
+    // 3. West edge of plaque (seam -> south-1)
+    for (let pr = 0; pr < pRows - 1; pr++) perimeterTopIndices.push(plaqueVertStart + pr * pCols);
+    // 4. South edge of plaque (west -> east-1)
+    for (let pc = 0; pc < pCols - 1; pc++) {
+      perimeterTopIndices.push(plaqueVertStart + (pRows - 1) * pCols + pc);
+    }
+    // 5. East edge of plaque (south -> seam)
+    for (let pr = pRows - 1; pr >= 0; pr--) {
+      perimeterTopIndices.push(plaqueVertStart + pr * pCols + (pCols - 1));
+    }
+    // 6. East edge of terrain (seam -> north+1)
+    for (let r = terrainRows - 1; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
+  }
 
   const P = perimeterTopIndices.length;
-  const topVertexCount = rows * cols;
+  const topVertexCount = terrainTopVertCount + plaqueVertCount;
   const baseVertices = topVertexCount + P + 1;
   const bottomCenterIndex = topVertexCount + P;
 
@@ -142,7 +169,10 @@ export function buildSolidMeshRaw(
     ribbonTriCount += seg.indices.length / 3;
   }
 
-  const topTriCount = 2 * (rows - 1) * (cols - 1);
+  const terrainTopTriCount = 2 * (terrainRows - 1) * (cols - 1);
+  const seamTriCount = plaque ? cols + pCols - 2 : 0;
+  const plaqueTriCount = plaque ? 2 * (pRows - 1) * (pCols - 1) : 0;
+  const topTriCount = terrainTopTriCount + seamTriCount + plaqueTriCount;
   const wallTriCount = 2 * P;
   const bottomTriCount = P;
   const baseTriCount = topTriCount + wallTriCount + bottomTriCount;
@@ -153,7 +183,8 @@ export function buildSolidMeshRaw(
   const stlPositions = new Float32Array(totalVertices * 3);
   const stlIndices = new Uint32Array(totalTriangles * 3);
 
-  for (let r = 0; r < rows; r++) {
+  // 1. Terrain top vertices
+  for (let r = 0; r < terrainRows; r++) {
     const y = printDepthMm - r * dy;
     const rowOff = r * cols;
     for (let c = 0; c < cols; c++) {
@@ -165,6 +196,26 @@ export function buildSolidMeshRaw(
     }
   }
 
+  // 2. High-res bottom engraved label plaque vertices
+  if (plaque) {
+    const pDx = pCols > 1 ? printWidthMm / (pCols - 1) : printWidthMm;
+    const pTopY = Math.max(0.5, plaque.seamY - 0.12);
+    const pDy = pRows > 1 ? pTopY / (pRows - 1) : pTopY;
+    for (let pr = 0; pr < pRows; pr++) {
+      const y = pr === pRows - 1 ? 0 : pTopY - pr * pDy;
+      const rowOff = pr * pCols;
+      for (let pc = 0; pc < pCols; pc++) {
+        const vIdx = plaqueVertStart + rowOff + pc;
+        const pOff = vIdx * 3;
+        const mask = plaque.carveMask[rowOff + pc];
+        stlPositions[pOff] = pc === pCols - 1 ? printWidthMm : pc * pDx;
+        stlPositions[pOff + 1] = y;
+        stlPositions[pOff + 2] = plaque.plaqueZ - mask * plaque.engraveDepthMm;
+      }
+    }
+  }
+
+  // 3. Bottom perimeter vertices (z = 0)
   for (let k = 0; k < P; k++) {
     const tIdx = perimeterTopIndices[k];
     const bIdx = topVertexCount + k;
@@ -179,7 +230,8 @@ export function buildSolidMeshRaw(
 
   let triCursor = 0;
 
-  for (let r = 0; r < rows - 1; r++) {
+  // Terrain top surface triangles
+  for (let r = 0; r < terrainRows - 1; r++) {
     const rowTop = r * cols;
     const rowBot = (r + 1) * cols;
     for (let c = 0; c < cols - 1; c++) {
@@ -198,6 +250,50 @@ export function buildSolidMeshRaw(
     }
   }
 
+  // Monotone 2-pointer watertight seam strip between terrain bottom row and plaque top row
+  if (plaque) {
+    const tRowOff = (terrainRows - 1) * cols;
+    let i = 0;
+    let j = 0;
+    const pDx = pCols > 1 ? printWidthMm / (pCols - 1) : printWidthMm;
+    while (i < cols - 1 || j < pCols - 1) {
+      const advanceTerrain =
+        i < cols - 1 && (j === pCols - 1 || (i + 1) * dx <= (j + 1) * pDx);
+      if (advanceTerrain) {
+        stlIndices[triCursor++] = plaqueVertStart + j;
+        stlIndices[triCursor++] = tRowOff + i + 1;
+        stlIndices[triCursor++] = tRowOff + i;
+        i++;
+      } else {
+        stlIndices[triCursor++] = plaqueVertStart + j;
+        stlIndices[triCursor++] = plaqueVertStart + j + 1;
+        stlIndices[triCursor++] = tRowOff + i;
+        j++;
+      }
+    }
+
+    // Plaque top surface triangles
+    for (let pr = 0; pr < pRows - 1; pr++) {
+      const rowTop = plaqueVertStart + pr * pCols;
+      const rowBot = plaqueVertStart + (pr + 1) * pCols;
+      for (let pc = 0; pc < pCols - 1; pc++) {
+        const tl = rowTop + pc;
+        const tr = rowTop + pc + 1;
+        const bl = rowBot + pc;
+        const br = rowBot + pc + 1;
+
+        stlIndices[triCursor++] = bl;
+        stlIndices[triCursor++] = br;
+        stlIndices[triCursor++] = tr;
+
+        stlIndices[triCursor++] = bl;
+        stlIndices[triCursor++] = tr;
+        stlIndices[triCursor++] = tl;
+      }
+    }
+  }
+
+  // Sidewalls
   for (let k = 0; k < P; k++) {
     const kNext = (k + 1) % P;
     const t0 = perimeterTopIndices[k];
@@ -214,6 +310,7 @@ export function buildSolidMeshRaw(
     stlIndices[triCursor++] = b1;
   }
 
+  // Bottom cap
   for (let k = 0; k < P; k++) {
     const kNext = (k + 1) % P;
     const b0 = topVertexCount + k;
@@ -243,7 +340,9 @@ export function buildSolidMeshRaw(
     stlIndices,
     topTriCount,
     baseTriCount,
-    baseVertices
+    baseVertices,
+    terrainTopVertCount,
+    topVertexCount
   );
 
   const stlByteSize = 84 + totalTriangles * 50;
@@ -313,7 +412,9 @@ function buildPreviewArrays(
   stlIndices: Uint32Array,
   topTriCount: number,
   baseTriCount: number,
-  baseVertices: number
+  baseVertices: number,
+  terrainTopVertCount: number,
+  topVertexCount: number
 ): {
   previewPositions: Float32Array;
   previewNormals: Float32Array;
@@ -328,8 +429,10 @@ function buildPreviewArrays(
     waterMask,
     contourMask,
     ribbonMeshes,
+    plaque,
     frameMask,
   } = terrain;
+  const terrainRows = plaque ? plaque.splitRow + 1 : rows;
   const halfW = printWidthMm * 0.5;
   const halfD = printDepthMm * 0.5;
 
@@ -337,8 +440,7 @@ function buildPreviewArrays(
   const woodPalette = isWood ? WOOD_PALETTES[materialMode] : null;
   const isNeutral = materialMode === 'neutral';
 
-  const topCount = rows * cols;
-  const topNormals = new Float32Array(topCount * 3);
+  const topNormals = new Float32Array(topVertexCount * 3);
   for (let t = 0; t < topTriCount; t++) {
     const i0 = stlIndices[t * 3];
     const i1 = stlIndices[t * 3 + 1];
@@ -376,7 +478,7 @@ function buildPreviewArrays(
     topNormals[i2 * 3 + 2] += nz;
   }
 
-  for (let i = 0; i < topCount; i++) {
+  for (let i = 0; i < topVertexCount; i++) {
     const o = i * 3;
     const len = Math.hypot(topNormals[o], topNormals[o + 1], topNormals[o + 2]) || 1;
     topNormals[o] /= len;
@@ -385,9 +487,9 @@ function buildPreviewArrays(
   }
 
   const trackRgb = tracks.map((t) => parseHexRgb(t.color));
-  const topColors = new Float32Array(topCount * 3);
+  const topColors = new Float32Array(topVertexCount * 3);
 
-  for (let i = 0; i < topCount; i++) {
+  for (let i = 0; i < terrainTopVertCount; i++) {
     const px = stlPositions[i * 3];
     const py = stlPositions[i * 3 + 1];
     const pz = stlPositions[i * 3 + 2];
@@ -411,7 +513,7 @@ function buildPreviewArrays(
         const row = (i / cols) | 0;
         const col = i - row * cols;
         const rUp = row > 0 ? row - 1 : row;
-        const rDn = row < rows - 1 ? row + 1 : row;
+        const rDn = row < terrainRows - 1 ? row + 1 : row;
         const cLt = col > 0 ? col - 1 : col;
         const cRt = col < cols - 1 ? col + 1 : col;
         const avgNeighborZ =
@@ -443,7 +545,7 @@ function buildPreviewArrays(
         const row = (i / cols) | 0;
         const col = i - row * cols;
         const rUp = row > 0 ? row - 1 : row;
-        const rDn = row < rows - 1 ? row + 1 : row;
+        const rDn = row < terrainRows - 1 ? row + 1 : row;
         const cLt = col > 0 ? col - 1 : col;
         const cRt = col < cols - 1 ? col + 1 : col;
         const avgNeighborZ =
@@ -487,6 +589,46 @@ function buildPreviewArrays(
     topColors[i * 3] = r;
     topColors[i * 3 + 1] = g;
     topColors[i * 3 + 2] = b;
+  }
+
+  // Color high-res bottom engraved label plaque vertices
+  if (plaque) {
+    const pCount = plaque.rows * plaque.cols;
+    for (let pi = 0; pi < pCount; pi++) {
+      const vIdx = terrainTopVertCount + pi;
+      const mask = plaque.carveMask[pi];
+      let r: number;
+      let g: number;
+      let b: number;
+
+      if (woodPalette) {
+        const [wr, wg, wb] = sampleWoodGrain(
+          stlPositions[vIdx * 3],
+          stlPositions[vIdx * 3 + 1],
+          stlPositions[vIdx * 3 + 2],
+          woodPalette
+        );
+        const darken = 1 - mask * 0.48;
+        r = wr * darken;
+        g = wg * darken;
+        b = wb * darken;
+      } else if (isNeutral) {
+        const base = 0.58;
+        const shade = base * (1 - mask * 0.52);
+        r = shade;
+        g = shade * 0.995;
+        b = shade * 0.985;
+      } else {
+        const darken = 1 - mask * 0.52;
+        r = 0.34 * darken;
+        g = 0.37 * darken;
+        b = 0.41 * darken;
+      }
+
+      topColors[vIdx * 3] = r;
+      topColors[vIdx * 3 + 1] = g;
+      topColors[vIdx * 3 + 2] = b;
+    }
   }
 
   // Pre-build flat metadata arrays for ribbon vertices so preview coloring is O(1)

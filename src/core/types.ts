@@ -57,6 +57,18 @@ export type ElevationSourcePreference = 'auto' | 'nrcan' | 'usgs' | 'terrarium';
 
 export type GpxStyle = 'raised' | 'v-groove';
 
+export type LabelFontId = 'sans' | 'serif' | 'slab' | 'mono';
+
+/** Pre-rasterized high-resolution V-carve depth field for the bottom label plaque */
+export interface LabelHeightfield {
+  cols: number;
+  rows: number;
+  /** Physical north-south height of the bottom plaque strip in mm */
+  plaqueDepthMm: number;
+  /** Normalized carve depth [0..1] per cell (row 0 = north edge of plaque, row rows-1 = south edge) */
+  carveMask: Float32Array;
+}
+
 export type ViewMode = 'split' | 'map' | 'preview';
 
 export type AppMode = 'customer' | 'shop';
@@ -76,6 +88,8 @@ export interface ModelSettings {
   smoothingPasses: number;
   /** Lock selection box aspect ratio to 1:1 square */
   lockSquare: boolean;
+  /** Clockwise rotation of the map selection box in degrees (-180 to 180) */
+  rotationDeg: number;
   /** GPX track geometry style: raised ridge or V-shaped carved groove */
   gpxStyle: GpxStyle;
   /** GPX track width on the carved piece in millimeters */
@@ -84,6 +98,18 @@ export interface ModelSettings {
   gpxDepthMm: number;
   /** GPX path smoothing strength (0 = Off, 1–10 spline & jitter smoothing) */
   gpxSmoothing: number;
+  /** Enable flat raised or lowered label plaque along bottom (south) edge */
+  labelEnabled: boolean;
+  /** Engraved label text on the bottom plaque */
+  labelText: string;
+  /** Font family for the engraved label */
+  labelFont: LabelFontId;
+  /** Label cap height in mm (minimum 5.0mm for clean 0.3mm 30° bit engraving) */
+  labelFontSizeMm: number;
+  /** Height of the flat label plaque above the base in mm (lowered or raised out of terrain) */
+  labelPlateHeightMm: number;
+  /** Maximum V-carve engraving depth into the plaque in mm */
+  labelEngraveDepthMm: number;
   /** Display the 135×135mm wood carving mounted inside a black gallery shadowbox frame */
   shadowboxFrame: boolean;
   /** Optional integral machined wood border (disabled by default; kept for Shop STL flexibility) */

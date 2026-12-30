@@ -1,5 +1,21 @@
-import type { ElevationGrid, GpxTrack, ModelSettings } from '../types';
+import type { ElevationGrid, GpxTrack, LabelHeightfield, ModelSettings } from '../types';
 import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
+
+export interface ProcessedPlaque {
+  /** Terrain grid uses rows 0..splitRow (inclusive); row splitRow is flat at plaqueZ */
+  splitRow: number;
+  /** Physical Y coordinate (mm from south edge) of the terrain/plaque seam */
+  seamY: number;
+  /** Flat plaque surface height in mm (baseThickness + labelPlateHeight) */
+  plaqueZ: number;
+  /** Safe clamped maximum engraving depth in mm */
+  engraveDepthMm: number;
+  /** High-res plaque grid dimensions */
+  cols: number;
+  rows: number;
+  /** Normalized carve depth [0..1] per plaque vertex */
+  carveMask: Float32Array;
+}
 
 export interface ProcessedTerrain {
   cols: number;
@@ -27,6 +43,8 @@ export interface ProcessedTerrain {
   contourMask: Float32Array;
   /** Watertight 3D swept beveled ridge meshes for smoothed GPX tracks */
   ribbonMeshes: RibbonSegmentMesh[];
+  /** Optional high-res bottom engraved label plaque stitched into the terrain */
+  plaque: ProcessedPlaque | null;
   /** 0..1 intensity of integral raised perimeter frame */
   frameMask: Float32Array;
   /** Number of visible GPX tracks intersecting the selected bounds */
@@ -101,7 +119,8 @@ function sampleBilinear(
 export function processTerrain(
   grid: ElevationGrid,
   tracks: GpxTrack[],
-  settings: ModelSettings
+  settings: ModelSettings,
+  labelField: LabelHeightfield | null = null
 ): ProcessedTerrain {
   const { cols, rows, bounds, widthMeters, heightMeters } = grid;
   const count = cols * rows;
@@ -267,13 +286,65 @@ export function processTerrain(
     }
   }
 
-  // 6. Smooth spline-swept 3D GPX raised ridge meshes (zero grid stair-stepping)
+  // 6. Optional bottom label plaque shelf (raised or lowered out of the terrain with smooth 1.8mm bevel)
   const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
+  let plaque: ProcessedPlaque | null = null;
+  if (settings.labelEnabled && labelField && labelField.plaqueDepthMm > 0) {
+    const splitRow = Math.min(
+      rows - 3,
+      Math.max(2, Math.floor((printDepthMm - labelField.plaqueDepthMm) / dyMm))
+    );
+    const seamY = printDepthMm - splitRow * dyMm;
+    const plaqueZ = Math.min(
+      maxAllowedZ,
+      Math.max(
+        Math.min(settings.baseThicknessMm, 2.0),
+        settings.baseThicknessMm + Math.max(0.5, Math.min(maxReliefCap, settings.labelPlateHeightMm))
+      )
+    );
+    const safeEngraveDepth = Math.min(
+      Math.max(0.2, settings.labelEngraveDepthMm),
+      Math.max(0.2, plaqueZ - 1.5)
+    );
+
+    const bevelMm = 1.8;
+    for (let r = 0; r <= splitRow; r++) {
+      const py = printDepthMm - r * dyMm;
+      const distFromSeam = py - seamY;
+      if (distFromSeam <= bevelMm) {
+        const t = Math.max(0, Math.min(1, 1 - distFromSeam / bevelMm));
+        const blend = t * t * (3 - 2 * t);
+        const rowOff = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const idx = rowOff + c;
+          heightsMm[idx] = heightsMm[idx] * (1 - blend) + plaqueZ * blend;
+        }
+      }
+    }
+    // Guarantee exact constant Z on the seam row
+    const seamOff = splitRow * cols;
+    for (let c = 0; c < cols; c++) {
+      heightsMm[seamOff + c] = plaqueZ;
+    }
+
+    plaque = {
+      splitRow,
+      seamY,
+      plaqueZ,
+      engraveDepthMm: safeEngraveDepth,
+      cols: labelField.cols,
+      rows: labelField.rows,
+      carveMask: labelField.carveMask,
+    };
+  }
+
+  // 7. Smooth spline-swept 3D GPX raised ridge meshes (zero grid stair-stepping)
   const ribbonResult =
     visibleTracks.length > 0 && settings.gpxDepthMm > 0 && settings.gpxWidthMm > 0
       ? buildGpxRibbonMeshes({
           tracks,
           bounds,
+          rotationDeg: settings.rotationDeg ?? 0,
           cols,
           rows,
           printWidthMm,
@@ -282,6 +353,7 @@ export function processTerrain(
           innerMaxX,
           innerMinY,
           innerMaxY,
+          plaqueMinY: plaque ? plaque.seamY + 1.8 : 0,
           heightsMm,
           elevNorm,
           ridgeWidthMm: settings.gpxWidthMm,
@@ -291,7 +363,7 @@ export function processTerrain(
         })
       : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };
 
-  // 7. Apply integral raised frame rim (clamped to <= baseThickness + maxReliefCap)
+  // 8. Apply integral raised frame rim (clamped to <= baseThickness + maxReliefCap)
   if (settings.frameEnabled && frameWidthMm > 0) {
     const frameTargetZ =
       settings.baseThicknessMm + Math.min(maxReliefCap, Math.max(1, settings.frameHeightMm));
@@ -303,10 +375,11 @@ export function processTerrain(
     }
   }
 
-  // Final height & relief stats (including raised GPX ribbon peaks)
+  // Final height & relief stats (including raised GPX ribbon peaks and plaque)
+  const activeCount = plaque ? (plaque.splitRow + 1) * cols : count;
   let maxHeightMm = settings.baseThicknessMm;
   let maxTerrainOnlyMm = settings.baseThicknessMm;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < activeCount; i++) {
     if (heightsMm[i] > maxAllowedZ) {
       heightsMm[i] = maxAllowedZ;
     }
@@ -314,6 +387,9 @@ export function processTerrain(
     if (frameMask[i] < 0.5 && heightsMm[i] > maxTerrainOnlyMm) {
       maxTerrainOnlyMm = heightsMm[i];
     }
+  }
+  if (plaque && plaque.plaqueZ > maxHeightMm) {
+    maxHeightMm = plaque.plaqueZ;
   }
   for (const seg of ribbonResult.segments) {
     for (let i = 2; i < seg.positions.length; i += 3) {
@@ -346,6 +422,7 @@ export function processTerrain(
     waterMask,
     contourMask,
     ribbonMeshes: ribbonResult.segments,
+    plaque,
     frameMask,
     gpxCoverageCount: ribbonResult.gpxCoverageCount,
   };
