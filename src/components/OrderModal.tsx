@@ -308,9 +308,7 @@ export function OrderModal({
                   <span>
                     <strong>GPX Route:</strong>{' '}
                     {visibleTracks.length > 0
-                      ? `${visibleTracks.map((t) => t.name).join(', ')} (${
-                          settings.gpxStyle === 'v-groove' ? 'V-Groove' : 'Raised Ridge'
-                        })`
+                      ? `${visibleTracks.map((t) => t.name).join(', ')} (Raised ridge)`
                       : 'None (terrain only)'}
                   </span>
                   {stats && (

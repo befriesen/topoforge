@@ -93,8 +93,8 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
     ...(order.tracks.length === 0
       ? ['  None (terrain only)']
       : [
-          `  Carve Style:   ${order.settings.gpxStyle === 'v-groove' ? 'V-Groove' : 'Raised Ridge'}`,
-          `  Width / Depth: ${order.settings.gpxWidthMm.toFixed(1)} mm wide x ${order.settings.gpxDepthMm.toFixed(1)} mm`,
+          `  Carve Style:   Raised Ridge`,
+          `  Width / Height:${order.settings.gpxWidthMm.toFixed(1)} mm wide x ${order.settings.gpxDepthMm.toFixed(1)} mm high`,
           ...order.tracks.map(
             (t, i) => `  ${i + 1}. ${t.name} (${t.distanceKm.toFixed(1)} km, ${t.pointCount} pts)`
           ),

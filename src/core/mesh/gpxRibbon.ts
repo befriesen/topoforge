@@ -1,0 +1,637 @@
+import type { GeoBounds, GpxTrack } from '../types';
+
+export interface RibbonSegmentMesh {
+  trackIdx: number;
+  positions: Float32Array;
+  indices: Uint32Array;
+  /** Normalized terrain elevation (0..1) per vertex, used for neutral/wood shading */
+  elevNorms: Float32Array;
+  /** 1.0 on crown/flanks, 0.0 on buried skirt */
+  isCrown: Uint8Array;
+}
+
+export interface RibbonBuildResult {
+  segments: RibbonSegmentMesh[];
+  gpxCoverageCount: number;
+  totalVertices: number;
+  totalTriangles: number;
+}
+
+interface Pt2 {
+  x: number;
+  y: number;
+}
+
+/**
+ * Liang-Barsky line segment clipper against axis-aligned rectangle [minX, maxX] x [minY, maxY].
+ */
+function clipSegmentToRect(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number
+): [Pt2, Pt2] | null {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+
+  const p = [-dx, dx, -dy, dy];
+  const q = [x0 - minX, maxX - x0, y0 - minY, maxY - y0];
+
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-12) {
+      if (q[i] < 0) return null;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+
+  return [
+    { x: x0 + t0 * dx, y: y0 + t0 * dy },
+    { x: x0 + t1 * dx, y: y0 + t1 * dy },
+  ];
+}
+
+/**
+ * Clip a polyline in mm coordinates against the inner window rectangle, splitting into
+ * contiguous sub-polylines wherever the track exits and re-enters the bounds.
+ */
+function clipPolylineToRect(
+  pts: Pt2[],
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number
+): Pt2[][] {
+  const out: Pt2[][] = [];
+  let current: Pt2[] = [];
+
+  for (let i = 1; i < pts.length; i++) {
+    const clipped = clipSegmentToRect(
+      pts[i - 1].x,
+      pts[i - 1].y,
+      pts[i].x,
+      pts[i].y,
+      minX,
+      maxX,
+      minY,
+      maxY
+    );
+    if (!clipped) {
+      if (current.length >= 2) out.push(current);
+      current = [];
+      continue;
+    }
+
+    const [a, b] = clipped;
+    if (current.length === 0) {
+      current.push(a, b);
+    } else {
+      const last = current[current.length - 1];
+      const gap = Math.hypot(a.x - last.x, a.y - last.y);
+      if (gap > 1e-3) {
+        if (current.length >= 2) out.push(current);
+        current = [a, b];
+      } else {
+        current.push(b);
+      }
+    }
+  }
+  if (current.length >= 2) out.push(current);
+  return out;
+}
+
+/** Remove consecutive near-duplicate points (GPS stationary jitter). */
+function deduplicatePolyline(pts: Pt2[], minDistMm: number): Pt2[] {
+  if (pts.length <= 2) return pts;
+  const minSq = minDistMm * minDistMm;
+  const res: Pt2[] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = res[res.length - 1];
+    const dx = pts[i].x - prev.x;
+    const dy = pts[i].y - prev.y;
+    if (dx * dx + dy * dy >= minSq) {
+      res.push(pts[i]);
+    }
+  }
+  const last = pts[pts.length - 1];
+  const prev = res[res.length - 1];
+  if (Math.hypot(last.x - prev.x, last.y - prev.y) > 1e-4) {
+    res.push(last);
+  }
+  return res;
+}
+
+/** Ramer-Douglas-Peucker simplification in mm space to strip GPS micro-zig-zags. */
+function simplifyRdp(pts: Pt2[], epsilonMm: number): Pt2[] {
+  if (pts.length <= 2) return pts;
+  const epsSq = epsilonMm * epsilonMm;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = 1;
+  keep[pts.length - 1] = 1;
+
+  const stack: Array<[number, number]> = [[0, pts.length - 1]];
+  while (stack.length > 0) {
+    const [start, end] = stack.pop()!;
+    if (end - start <= 1) continue;
+
+    const ax = pts[start].x;
+    const ay = pts[start].y;
+    const bx = pts[end].x;
+    const by = pts[end].y;
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abLenSq = abx * abx + aby * aby;
+
+    let maxDistSq = -1;
+    let maxIdx = -1;
+
+    for (let i = start + 1; i < end; i++) {
+      const px = pts[i].x;
+      const py = pts[i].y;
+      let dSq: number;
+      if (abLenSq < 1e-12) {
+        dSq = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+      } else {
+        const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / abLenSq));
+        const cx = ax + t * abx;
+        const cy = ay + t * aby;
+        dSq = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      }
+      if (dSq > maxDistSq) {
+        maxDistSq = dSq;
+        maxIdx = i;
+      }
+    }
+
+    if (maxDistSq > epsSq && maxIdx > start && maxIdx < end) {
+      keep[maxIdx] = 1;
+      stack.push([start, maxIdx], [maxIdx, end]);
+    }
+  }
+
+  const out: Pt2[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (keep[i]) out.push(pts[i]);
+  }
+  return out;
+}
+
+/**
+ * Evaluate a Centripetal Catmull-Rom spline (alpha = 0.5, loop-free & overshoot-free)
+ * between p1 and p2 at parameter t in [t1, t2].
+ */
+function evalCentripetalCatmullRom(
+  p0: Pt2,
+  p1: Pt2,
+  p2: Pt2,
+  p3: Pt2,
+  samples: number
+): Pt2[] {
+  const distPow = (a: Pt2, b: Pt2) => {
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    return Math.pow(Math.max(d, 1e-4), 0.5);
+  };
+
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+
+  const out: Pt2[] = [];
+  for (let s = 0; s < samples; s++) {
+    const t = t1 + ((t2 - t1) * s) / samples;
+
+    const a1x = ((t1 - t) / (t1 - t0)) * p0.x + ((t - t0) / (t1 - t0)) * p1.x;
+    const a1y = ((t1 - t) / (t1 - t0)) * p0.y + ((t - t0) / (t1 - t0)) * p1.y;
+    const a2x = ((t2 - t) / (t2 - t1)) * p1.x + ((t - t1) / (t2 - t1)) * p2.x;
+    const a2y = ((t2 - t) / (t2 - t1)) * p1.y + ((t - t1) / (t2 - t1)) * p2.y;
+    const a3x = ((t3 - t) / (t3 - t2)) * p2.x + ((t - t2) / (t3 - t2)) * p3.x;
+    const a3y = ((t3 - t) / (t3 - t2)) * p2.y + ((t - t2) / (t3 - t2)) * p3.y;
+
+    const b1x = ((t2 - t) / (t2 - t0)) * a1x + ((t - t0) / (t2 - t0)) * a2x;
+    const b1y = ((t2 - t) / (t2 - t0)) * a1y + ((t - t0) / (t2 - t0)) * a2y;
+    const b2x = ((t3 - t) / (t3 - t1)) * a2x + ((t - t1) / (t3 - t1)) * a3x;
+    const b2y = ((t3 - t) / (t3 - t1)) * a2y + ((t - t1) / (t3 - t1)) * a3y;
+
+    const cx = ((t2 - t) / (t2 - t1)) * b1x + ((t - t1) / (t2 - t1)) * b2x;
+    const cy = ((t2 - t) / (t2 - t1)) * b1y + ((t - t1) / (t2 - t1)) * b2y;
+    out.push({ x: cx, y: cy });
+  }
+  return out;
+}
+
+/**
+ * Smooth a cleaned polyline via Centripetal Catmull-Rom spline and resample
+ * at uniform arc-length intervals (`stepMm`) for clean, even mesh topology.
+ */
+function smoothAndResamplePolyline(rawPts: Pt2[], stepMm: number): Pt2[] {
+  const dedup = deduplicatePolyline(rawPts, 0.22);
+  if (dedup.length < 2) return [];
+  const simplified = simplifyRdp(dedup, 0.2);
+  if (simplified.length < 2) return [];
+
+  // Build dense spline curve
+  const dense: Pt2[] = [];
+  if (simplified.length === 2) {
+    dense.push(simplified[0], simplified[1]);
+  } else {
+    for (let i = 0; i < simplified.length - 1; i++) {
+      const p1 = simplified[i];
+      const p2 = simplified[i + 1];
+      const p0 =
+        i > 0
+          ? simplified[i - 1]
+          : { x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y };
+      const p3 =
+        i < simplified.length - 2
+          ? simplified[i + 2]
+          : { x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y };
+      const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const samples = Math.max(2, Math.min(48, Math.ceil(segLen / (stepMm * 0.5))));
+      const sub = evalCentripetalCatmullRom(p0, p1, p2, p3, samples);
+      for (const pt of sub) dense.push(pt);
+    }
+    dense.push(simplified[simplified.length - 1]);
+  }
+
+  // Uniform arc-length resampling
+  const cumLen = new Float64Array(dense.length);
+  for (let i = 1; i < dense.length; i++) {
+    cumLen[i] = cumLen[i - 1] + Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
+  }
+  const totalLen = cumLen[dense.length - 1];
+  if (totalLen < 0.2) return [];
+
+  const numSteps = Math.max(2, Math.round(totalLen / stepMm));
+  const actualStep = totalLen / numSteps;
+  const resampled: Pt2[] = [dense[0]];
+
+  let cursor = 1;
+  for (let s = 1; s < numSteps; s++) {
+    const target = s * actualStep;
+    while (cursor < dense.length - 1 && cumLen[cursor] < target) {
+      cursor++;
+    }
+    const prevLen = cumLen[cursor - 1];
+    const segLen = Math.max(1e-9, cumLen[cursor] - prevLen);
+    const t = Math.max(0, Math.min(1, (target - prevLen) / segLen));
+    resampled.push({
+      x: dense[cursor - 1].x + (dense[cursor].x - dense[cursor - 1].x) * t,
+      y: dense[cursor - 1].y + (dense[cursor].y - dense[cursor - 1].y) * t,
+    });
+  }
+  resampled.push(dense[dense.length - 1]);
+  return resampled;
+}
+
+/** Bilinear sample of a row-major terrain grid (`r=0` at `y=printDepthMm`, `c=0` at `x=0`). */
+function sampleGridBilinear(
+  arr: Float32Array,
+  cols: number,
+  rows: number,
+  x: number,
+  y: number,
+  printWidthMm: number,
+  printDepthMm: number
+): number {
+  const fx = Math.max(0, Math.min(cols - 1, (x / printWidthMm) * (cols - 1)));
+  const fy = Math.max(0, Math.min(rows - 1, ((printDepthMm - y) / printDepthMm) * (rows - 1)));
+  const c0 = Math.floor(fx);
+  const r0 = Math.floor(fy);
+  const c1 = Math.min(cols - 1, c0 + 1);
+  const r1 = Math.min(rows - 1, r0 + 1);
+  const tx = fx - c0;
+  const ty = fy - r0;
+
+  const v00 = arr[r0 * cols + c0];
+  const v10 = arr[r0 * cols + c1];
+  const v01 = arr[r1 * cols + c0];
+  const v11 = arr[r1 * cols + c1];
+  const top = v00 + (v10 - v00) * tx;
+  const bot = v01 + (v11 - v01) * tx;
+  return top + (bot - top) * ty;
+}
+
+/** Light 1D Gaussian smooth along spline Z values to prevent single-cell DEM dips from notching the ridge. */
+function smoothZProfile(zArr: Float32Array, passes = 2): Float32Array {
+  let src = new Float32Array(zArr);
+  let dst = new Float32Array(zArr.length);
+  for (let p = 0; p < passes; p++) {
+    dst[0] = src[0];
+    dst[src.length - 1] = src[src.length - 1];
+    for (let i = 1; i < src.length - 1; i++) {
+      dst[i] = 0.25 * src[i - 1] + 0.5 * src[i] + 0.25 * src[i + 1];
+    }
+    const tmp = src;
+    src = dst;
+    dst = tmp;
+  }
+  return src;
+}
+
+/**
+ * Generates watertight, outward-winding 3D swept beveled ridge shells along smoothed
+ * GPX spline tracks. Each shell is a closed 2-manifold seated into the terrain surface
+ * so both 3D previews and CNC CAM slicers produce razor-smooth ridges with zero grid stair-stepping.
+ */
+export function buildGpxRibbonMeshes(params: {
+  tracks: GpxTrack[];
+  bounds: GeoBounds;
+  cols: number;
+  rows: number;
+  printWidthMm: number;
+  printDepthMm: number;
+  innerMinX: number;
+  innerMaxX: number;
+  innerMinY: number;
+  innerMaxY: number;
+  heightsMm: Float32Array;
+  elevNorm: Float32Array;
+  ridgeWidthMm: number;
+  ridgeHeightMm: number;
+  maxAllowedZ: number;
+}): RibbonBuildResult {
+  const {
+    tracks,
+    bounds,
+    cols,
+    rows,
+    printWidthMm,
+    printDepthMm,
+    innerMinX,
+    innerMaxX,
+    innerMinY,
+    innerMaxY,
+    heightsMm,
+    elevNorm,
+    ridgeWidthMm,
+    ridgeHeightMm,
+    maxAllowedZ,
+  } = params;
+
+  const segments: RibbonSegmentMesh[] = [];
+  let gpxCoverageCount = 0;
+  let totalVertices = 0;
+  let totalTriangles = 0;
+
+  if (ridgeWidthMm <= 0 || ridgeHeightMm <= 0) {
+    return { segments, gpxCoverageCount, totalVertices, totalTriangles };
+  }
+
+  const lonSpan = bounds.east - bounds.west;
+  const latSpan = bounds.north - bounds.south;
+  if (lonSpan <= 0 || latSpan <= 0) {
+    return { segments, gpxCoverageCount, totalVertices, totalTriangles };
+  }
+
+  const innerW = Math.max(10, innerMaxX - innerMinX);
+  const innerD = Math.max(10, innerMaxY - innerMinY);
+
+  const hw = ridgeWidthMm * 0.5;
+  const cw = hw * 0.42; // Crisp flat-topped crown matching CNC engraving bit
+  const stepMm = Math.min(0.45, Math.max(0.24, ridgeWidthMm * 0.22));
+
+  // Inset clip box slightly so the ribbon skirt stays strictly inside the physical stock & inner frame
+  const clipMargin = Math.min(hw * 0.65, Math.min(innerW, innerD) * 0.08);
+  const clipMinX = innerMinX + clipMargin;
+  const clipMaxX = innerMaxX - clipMargin;
+  const clipMinY = innerMinY + clipMargin;
+  const clipMaxY = innerMaxY - clipMargin;
+
+  // Hard clamp for outer vertices so nothing ever protrudes past the stock boundary
+  const clampMinX = Math.max(0.05, innerMinX);
+  const clampMaxX = Math.min(printWidthMm - 0.05, innerMaxX);
+  const clampMinY = Math.max(0.05, innerMinY);
+  const clampMaxY = Math.min(printDepthMm - 0.05, innerMaxY);
+
+  const clampX = (x: number) => Math.max(clampMinX, Math.min(clampMaxX, x));
+  const clampY = (y: number) => Math.max(clampMinY, Math.min(clampMaxY, y));
+
+  for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+    const track = tracks[tIdx];
+    if (!track.visible) continue;
+
+    let trackHasGeometry = false;
+
+    for (const seg of track.segments) {
+      if (seg.length < 2) continue;
+
+      // Project geographic coordinates into physical mm inside the inner window
+      const projected: Pt2[] = new Array(seg.length);
+      for (let i = 0; i < seg.length; i++) {
+        projected[i] = {
+          x: innerMinX + ((seg[i].lon - bounds.west) / lonSpan) * innerW,
+          y: innerMinY + ((seg[i].lat - bounds.south) / latSpan) * innerD,
+        };
+      }
+
+      const clippedPolylines = clipPolylineToRect(
+        projected,
+        clipMinX,
+        clipMaxX,
+        clipMinY,
+        clipMaxY
+      );
+
+      for (const poly of clippedPolylines) {
+        const spline = smoothAndResamplePolyline(poly, stepMm);
+        if (spline.length < 2) continue;
+
+        const n = spline.length;
+
+        // Sample terrain Z & normalized elevation along the spline centerline
+        const rawCenterZ = new Float32Array(n);
+        const centerElevNorm = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          rawCenterZ[i] = sampleGridBilinear(
+            heightsMm,
+            cols,
+            rows,
+            spline[i].x,
+            spline[i].y,
+            printWidthMm,
+            printDepthMm
+          );
+          centerElevNorm[i] = sampleGridBilinear(
+            elevNorm,
+            cols,
+            rows,
+            spline[i].x,
+            spline[i].y,
+            printWidthMm,
+            printDepthMm
+          );
+        }
+        const smoothCenterZ = smoothZProfile(rawCenterZ, 2);
+
+        // 4 vertices per station: [v0=leftSkirt, v1=leftCrown, v2=rightCrown, v3=rightSkirt]
+        const vertCount = n * 4;
+        // 4 sides * 2 tris per segment + 2 tris start cap + 2 tris end cap
+        const triCount = (n - 1) * 8 + 4;
+        const positions = new Float32Array(vertCount * 3);
+        const indices = new Uint32Array(triCount * 3);
+        const elevNorms = new Float32Array(vertCount);
+        const isCrown = new Uint8Array(vertCount);
+
+        for (let i = 0; i < n; i++) {
+          const prev = spline[i > 0 ? i - 1 : 0];
+          const next = spline[i < n - 1 ? i + 1 : n - 1];
+          let tx = next.x - prev.x;
+          let ty = next.y - prev.y;
+          const tLen = Math.hypot(tx, ty) || 1;
+          tx /= tLen;
+          ty /= tLen;
+
+          // Right-hand perpendicular in XY plane: T x (+Z) = (ty, -tx)
+          const rx = ty;
+          const ry = -tx;
+
+          const cx = spline[i].x;
+          const cy = spline[i].y;
+          const cz = smoothCenterZ[i];
+          const en = centerElevNorm[i];
+
+          // Gently taper the very first and last station slightly so ends finish cleanly
+          const endScale = i === 0 || i === n - 1 ? 0.85 : 1.0;
+          const localHw = hw * endScale;
+          const localCw = cw * endScale;
+
+          const lx = clampX(cx - rx * localHw);
+          const ly = clampY(cy - ry * localHw);
+          const lcx = clampX(cx - rx * localCw);
+          const lcy = clampY(cy - ry * localCw);
+          const rcx = clampX(cx + rx * localCw);
+          const rcy = clampY(cy + ry * localCw);
+          const rxPos = clampX(cx + rx * localHw);
+          const ryPos = clampY(cy + ry * localHw);
+
+          const leftTerrainZ = sampleGridBilinear(
+            heightsMm,
+            cols,
+            rows,
+            lx,
+            ly,
+            printWidthMm,
+            printDepthMm
+          );
+          const rightTerrainZ = sampleGridBilinear(
+            heightsMm,
+            cols,
+            rows,
+            rxPos,
+            ryPos,
+            printWidthMm,
+            printDepthMm
+          );
+
+          // Embed outer skirts safely beneath local terrain (always above bottom z=0.3mm)
+          const zLeftSkirt = Math.max(0.3, Math.min(leftTerrainZ - 1.2, cz - 0.6));
+          const zRightSkirt = Math.max(0.3, Math.min(rightTerrainZ - 1.2, cz - 0.6));
+          const zCrown = Math.min(maxAllowedZ, Math.max(zLeftSkirt + 0.4, zRightSkirt + 0.4, cz + ridgeHeightMm));
+
+          const baseV = i * 4;
+          const baseP = baseV * 3;
+
+          // v0: left skirt
+          positions[baseP] = lx;
+          positions[baseP + 1] = ly;
+          positions[baseP + 2] = zLeftSkirt;
+          elevNorms[baseV] = en;
+          isCrown[baseV] = 0;
+
+          // v1: left crown
+          positions[baseP + 3] = lcx;
+          positions[baseP + 4] = lcy;
+          positions[baseP + 5] = zCrown;
+          elevNorms[baseV + 1] = en;
+          isCrown[baseV + 1] = 1;
+
+          // v2: right crown
+          positions[baseP + 6] = rcx;
+          positions[baseP + 7] = rcy;
+          positions[baseP + 8] = zCrown;
+          elevNorms[baseV + 2] = en;
+          isCrown[baseV + 2] = 1;
+
+          // v3: right skirt
+          positions[baseP + 9] = rxPos;
+          positions[baseP + 10] = ryPos;
+          positions[baseP + 11] = zRightSkirt;
+          elevNorms[baseV + 3] = en;
+          isCrown[baseV + 3] = 0;
+        }
+
+        let cursor = 0;
+
+        // 4 longitudinal quad strips: left flank (0->1), crown (1->2), right flank (2->3), underside (3->0)
+        for (let i = 0; i < n - 1; i++) {
+          const aBase = i * 4;
+          const bBase = (i + 1) * 4;
+          for (let side = 0; side < 4; side++) {
+            const sNext = (side + 1) % 4;
+            const a0 = aBase + side;
+            const a1 = aBase + sNext;
+            const b0 = bBase + side;
+            const b1 = bBase + sNext;
+
+            indices[cursor++] = a0;
+            indices[cursor++] = a1;
+            indices[cursor++] = b1;
+
+            indices[cursor++] = a0;
+            indices[cursor++] = b1;
+            indices[cursor++] = b0;
+          }
+        }
+
+        // Start cap (outward normal = -T)
+        indices[cursor++] = 0;
+        indices[cursor++] = 3;
+        indices[cursor++] = 2;
+
+        indices[cursor++] = 0;
+        indices[cursor++] = 2;
+        indices[cursor++] = 1;
+
+        // End cap (outward normal = +T)
+        const eBase = (n - 1) * 4;
+        indices[cursor++] = eBase;
+        indices[cursor++] = eBase + 1;
+        indices[cursor++] = eBase + 2;
+
+        indices[cursor++] = eBase;
+        indices[cursor++] = eBase + 2;
+        indices[cursor++] = eBase + 3;
+
+        segments.push({
+          trackIdx: tIdx,
+          positions,
+          indices,
+          elevNorms,
+          isCrown,
+        });
+
+        trackHasGeometry = true;
+        totalVertices += vertCount;
+        totalTriangles += triCount;
+      }
+    }
+
+    if (trackHasGeometry) gpxCoverageCount++;
+  }
+
+  return { segments, gpxCoverageCount, totalVertices, totalTriangles };
+}

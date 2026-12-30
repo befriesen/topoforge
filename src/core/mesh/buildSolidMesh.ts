@@ -130,13 +130,23 @@ export function buildSolidMeshRaw(
 
   const P = perimeterTopIndices.length;
   const topVertexCount = rows * cols;
-  const totalVertices = topVertexCount + P + 1;
+  const baseVertices = topVertexCount + P + 1;
   const bottomCenterIndex = topVertexCount + P;
+
+  let ribbonVertexCount = 0;
+  let ribbonTriCount = 0;
+  for (const seg of terrain.ribbonMeshes) {
+    ribbonVertexCount += seg.positions.length / 3;
+    ribbonTriCount += seg.indices.length / 3;
+  }
 
   const topTriCount = 2 * (rows - 1) * (cols - 1);
   const wallTriCount = 2 * P;
   const bottomTriCount = P;
-  const totalTriangles = topTriCount + wallTriCount + bottomTriCount;
+  const baseTriCount = topTriCount + wallTriCount + bottomTriCount;
+
+  const totalVertices = baseVertices + ribbonVertexCount;
+  const totalTriangles = baseTriCount + ribbonTriCount;
 
   const stlPositions = new Float32Array(totalVertices * 3);
   const stlIndices = new Uint32Array(totalTriangles * 3);
@@ -212,13 +222,26 @@ export function buildSolidMeshRaw(
     stlIndices[triCursor++] = b0;
   }
 
+  // Append smooth spline-swept 3D GPX ridge shells
+  let vCursor = baseVertices;
+  for (const seg of terrain.ribbonMeshes) {
+    stlPositions.set(seg.positions, vCursor * 3);
+    const segIdx = seg.indices;
+    for (let i = 0; i < segIdx.length; i++) {
+      stlIndices[triCursor++] = vCursor + segIdx[i];
+    }
+    vCursor += seg.positions.length / 3;
+  }
+
   const { previewPositions, previewNormals, previewColors } = buildPreviewArrays(
     terrain,
     tracks,
     materialMode,
     stlPositions,
     stlIndices,
-    topTriCount
+    topTriCount,
+    baseTriCount,
+    baseVertices
   );
 
   const stlByteSize = 84 + totalTriangles * 50;
@@ -286,7 +309,9 @@ function buildPreviewArrays(
   materialMode: PreviewMaterialMode,
   stlPositions: Float32Array,
   stlIndices: Uint32Array,
-  topTriCount: number
+  topTriCount: number,
+  baseTriCount: number,
+  baseVertices: number
 ): {
   previewPositions: Float32Array;
   previewNormals: Float32Array;
@@ -300,9 +325,7 @@ function buildPreviewArrays(
     elevNorm,
     waterMask,
     contourMask,
-    gpxMask,
-    gpxStyle,
-    gpxTrackIdx,
+    ribbonMeshes,
     frameMask,
   } = terrain;
   const halfW = printWidthMm * 0.5;
@@ -406,7 +429,7 @@ function buildPreviewArrays(
             stlPositions[(row * cols + cLt) * 3 + 2] +
             stlPositions[(row * cols + cRt) * 3 + 2]) *
           0.25;
-        // Positive on ridges/peaks, negative in valleys/gullies/grooves
+        // Positive on ridges/peaks, negative in valleys/gullies
         const curvature = Math.max(-1, Math.min(1, (pz - avgNeighborZ) * 2.4));
         const nz = Math.max(0, Math.min(1, topNormals[i * 3 + 2]));
         const slopeFactor = 0.84 + 0.16 * nz;
@@ -438,36 +461,23 @@ function buildPreviewArrays(
       b *= dark;
     }
 
-    const gm = gpxMask[i];
-    if (gm > 0.04) {
-      if (woodPalette) {
-        if (gpxStyle === 'v-groove') {
-          const mult = 1 - gm * (1 - woodPalette.grooveDarken);
-          r *= mult;
-          g *= mult;
-          b *= mult;
-        } else {
-          const mix = Math.min(0.65, gm * 0.65);
-          const mult = woodPalette.ridgeLift;
-          r = Math.min(1, r * (1 - mix) + r * mult * mix);
-          g = Math.min(1, g * (1 - mix) + g * mult * mix);
-          b = Math.min(1, b * (1 - mix) + b * mult * mix);
-        }
-      } else if (isNeutral) {
-        // Pure neutral relief: same material as surrounding terrain
-      } else {
-        const tIdx = gpxTrackIdx[i];
-        const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
-        const mix = Math.min(1, gm * 1.15);
-        r = r * (1 - mix) + tr * mix;
-        g = g * (1 - mix) + tg * mix;
-        b = b * (1 - mix) + tb * mix;
-      }
-    }
-
     topColors[i * 3] = r;
     topColors[i * 3 + 1] = g;
     topColors[i * 3 + 2] = b;
+  }
+
+  // Pre-build flat metadata arrays for ribbon vertices so preview coloring is O(1)
+  const ribbonVertTotal = stlPositions.length / 3 - baseVertices;
+  const ribbonElev = new Float32Array(Math.max(0, ribbonVertTotal));
+  const ribbonCrown = new Uint8Array(Math.max(0, ribbonVertTotal));
+  const ribbonTrack = new Int16Array(Math.max(0, ribbonVertTotal));
+  let rvOff = 0;
+  for (const seg of ribbonMeshes) {
+    const segVerts = seg.positions.length / 3;
+    ribbonElev.set(seg.elevNorms, rvOff);
+    ribbonCrown.set(seg.isCrown, rvOff);
+    ribbonTrack.fill(seg.trackIdx, rvOff, rvOff + segVerts);
+    rvOff += segVerts;
   }
 
   const totalTriCount = stlIndices.length / 3;
@@ -521,7 +531,8 @@ function buildPreviewArrays(
       previewColors[outBase + 6] = topColors[i2 * 3];
       previewColors[outBase + 7] = topColors[i2 * 3 + 1];
       previewColors[outBase + 8] = topColors[i2 * 3 + 2];
-    } else {
+    } else if (t < baseTriCount) {
+      // Block sidewalls & underside
       const e1x = bx - ax;
       const e1y = by - ay;
       const e1z = bz - az;
@@ -561,6 +572,60 @@ function buildPreviewArrays(
           previewColors[outBase + v * 3] = 0.27;
           previewColors[outBase + v * 3 + 1] = 0.29;
           previewColors[outBase + v * 3 + 2] = 0.32;
+        }
+      }
+    } else {
+      // Swept 3D GPX ridge ribbon triangles
+      const e1x = bx - ax;
+      const e1y = by - ay;
+      const e1z = bz - az;
+      const e2x = cx - ax;
+      const e2y = cy - ay;
+      const e2z = cz - az;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const verts = [i0, i1, i2];
+      for (let v = 0; v < 3; v++) {
+        const vi = verts[v];
+        const rIdx = vi - baseVertices;
+        const isCrownV = rIdx >= 0 && ribbonCrown[rIdx] === 1;
+
+        previewNormals[outBase + v * 3] = nx;
+        previewNormals[outBase + v * 3 + 1] = ny;
+        previewNormals[outBase + v * 3 + 2] = nz;
+
+        if (woodPalette) {
+          const [wr, wg, wb] = sampleWoodGrain(
+            stlPositions[vi * 3],
+            stlPositions[vi * 3 + 1],
+            stlPositions[vi * 3 + 2],
+            woodPalette
+          );
+          const lift = isCrownV ? woodPalette.ridgeLift : 1.0;
+          previewColors[outBase + v * 3] = Math.min(1, wr * lift);
+          previewColors[outBase + v * 3 + 1] = Math.min(1, wg * lift);
+          previewColors[outBase + v * 3 + 2] = Math.min(1, wb * lift);
+        } else if (isNeutral) {
+          // Same neutral matte clay material as terrain with crisp ridge shading
+          const en = rIdx >= 0 ? ribbonElev[rIdx] : 0.5;
+          const slopeFactor = 0.86 + 0.14 * Math.max(0, nz);
+          const baseShade = (0.36 + en * 0.38) * slopeFactor;
+          const shade = Math.max(0.24, Math.min(0.84, baseShade + (isCrownV ? 0.06 : -0.02)));
+          previewColors[outBase + v * 3] = shade;
+          previewColors[outBase + v * 3 + 1] = shade * 0.995;
+          previewColors[outBase + v * 3 + 2] = shade * 0.985;
+        } else {
+          const tIdx = rIdx >= 0 ? ribbonTrack[rIdx] : -1;
+          const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
+          previewColors[outBase + v * 3] = tr;
+          previewColors[outBase + v * 3 + 1] = tg;
+          previewColors[outBase + v * 3 + 2] = tb;
         }
       }
     }

@@ -1,4 +1,5 @@
-import type { ElevationGrid, GpxStyle, GpxTrack, ModelSettings } from '../types';
+import type { ElevationGrid, GpxTrack, ModelSettings } from '../types';
+import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
 
 export interface ProcessedTerrain {
   cols: number;
@@ -24,12 +25,8 @@ export interface ProcessedTerrain {
   waterMask: Uint8Array;
   /** 0..1 intensity of embossed contour line */
   contourMask: Float32Array;
-  /** 0..1 intensity of GPX trail modification */
-  gpxMask: Float32Array;
-  /** Style applied to the GPX trail ('raised' or 'v-groove') */
-  gpxStyle: GpxStyle;
-  /** Winning GPX track index for preview coloring (-1 if none) */
-  gpxTrackIdx: Int16Array;
+  /** Watertight 3D swept beveled ridge meshes for smoothed GPX tracks */
+  ribbonMeshes: RibbonSegmentMesh[];
   /** 0..1 intensity of integral raised perimeter frame */
   frameMask: Float32Array;
   /** Number of visible GPX tracks intersecting the selected bounds */
@@ -94,39 +91,12 @@ function sampleBilinear(
   return top + (bot - top) * fy;
 }
 
-/** Squared distance from point (px, py) to line segment (ax, ay)-(bx, by) */
-function distSqPointToSegment(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number
-): number {
-  const abx = bx - ax;
-  const aby = by - ay;
-  const lenSq = abx * abx + aby * aby;
-  if (lenSq < 1e-12) {
-    const dx = px - ax;
-    const dy = py - ay;
-    return dx * dx + dy * dy;
-  }
-  let t = ((px - ax) * abx + (py - ay) * aby) / lenSq;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const cx = ax + t * abx;
-  const cy = ay + t * aby;
-  const dx = px - cx;
-  const dy = py - cy;
-  return dx * dx + dy * dy;
-}
-
 /**
  * Processes raw DEM elevation data for CNC wood milling:
  * - Supports fixed stock dimensions (e.g. 135x135mm) and strict max relief capping (15.5mm)
  * - Optional integral raised perimeter frame (remaps full map into the inner window cleanly)
- * - GPX raised ridge OR sharp V-shaped carved groove (matching a 30° engraving bit)
- * - Optional sea-level flattening and raised contour lines
+ * - Smooth spline-swept 3D GPX raised ridge (zero heightfield stair-stepping)
+ * - Optional sea-level flattening
  */
 export function processTerrain(
   grid: ElevationGrid,
@@ -223,8 +193,7 @@ export function processTerrain(
   // 4. Compute exact max possible vertical exaggeration for maxReliefMm cap
   const maxReliefCap = Math.max(1, settings.maxReliefMm);
   const visibleTracks = tracks.filter((t) => t.visible);
-  const hasRaisedGpx =
-    visibleTracks.length > 0 && settings.gpxStyle === 'raised' && settings.gpxDepthMm > 0;
+  const hasRaisedGpx = visibleTracks.length > 0 && settings.gpxDepthMm > 0;
   const raisedAllowance =
     (hasRaisedGpx ? Math.min(settings.gpxDepthMm, maxReliefCap * 0.35) : 0) +
     (settings.contourLines ? Math.min(settings.contourHeightMm, maxReliefCap * 0.15) : 0);
@@ -298,106 +267,28 @@ export function processTerrain(
     }
   }
 
-  // 6. GPX track embossing (Raised Ridge OR V-Shaped Groove) mapped inside the inner window
-  const gpxMask = new Float32Array(count);
-  const gpxTrackIdx = new Int16Array(count).fill(-1);
-  let gpxCoverageCount = 0;
-
-  if (visibleTracks.length > 0 && settings.gpxDepthMm > 0 && settings.gpxWidthMm > 0) {
-    const lonSpan = bounds.east - bounds.west;
-    const latSpan = bounds.north - bounds.south;
-    const radiusMm = Math.max(settings.gpxWidthMm * 0.5, cellSizeMm * 0.9);
-    const radiusSq = radiusMm * radiusMm;
-    const bestDistSq = new Float32Array(count).fill(Number.POSITIVE_INFINITY);
-
-    for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
-      const track = tracks[tIdx];
-      if (!track.visible) continue;
-
-      let trackIntersects = false;
-
-      for (const seg of track.segments) {
-        if (seg.length < 2) continue;
-
-        for (let i = 1; i < seg.length; i++) {
-          const p0 = seg[i - 1];
-          const p1 = seg[i];
-
-          const ax = innerMinX + ((p0.lon - bounds.west) / lonSpan) * innerW;
-          const ay = innerMinY + ((p0.lat - bounds.south) / latSpan) * innerD;
-          const bx = innerMinX + ((p1.lon - bounds.west) / lonSpan) * innerW;
-          const by = innerMinY + ((p1.lat - bounds.south) / latSpan) * innerD;
-
-          const segMinX = Math.min(ax, bx) - radiusMm;
-          const segMaxX = Math.max(ax, bx) + radiusMm;
-          const segMinY = Math.min(ay, by) - radiusMm;
-          const segMaxY = Math.max(ay, by) + radiusMm;
-
-          if (segMaxX < innerMinX || segMinX > innerMaxX || segMaxY < innerMinY || segMinY > innerMaxY) {
-            continue;
-          }
-          trackIntersects = true;
-
-          const minC = Math.max(0, Math.floor(Math.max(innerMinX, segMinX) / dxMm));
-          const maxC = Math.min(cols - 1, Math.ceil(Math.min(innerMaxX, segMaxX) / dxMm));
-          const minR = Math.max(0, Math.floor((printDepthMm - Math.min(innerMaxY, segMaxY)) / dyMm));
-          const maxR = Math.min(rows - 1, Math.ceil((printDepthMm - Math.max(innerMinY, segMinY)) / dyMm));
-
-          for (let r = minR; r <= maxR; r++) {
-            const py = printDepthMm - r * dyMm;
-            const rowOff = r * cols;
-            for (let c = minC; c <= maxC; c++) {
-              const idx = rowOff + c;
-              if (frameMask[idx] > 0.05) continue;
-              const px = c * dxMm;
-              const dSq = distSqPointToSegment(px, py, ax, ay, bx, by);
-              if (dSq < radiusSq && dSq < bestDistSq[idx]) {
-                bestDistSq[idx] = dSq;
-                gpxTrackIdx[idx] = tIdx;
-              }
-            }
-          }
-        }
-      }
-
-      if (trackIntersects) gpxCoverageCount++;
-    }
-
-    const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
-    const minSafeGrooveZ = Math.max(1.5, settings.baseThicknessMm * 0.35);
-
-    if (settings.gpxStyle === 'v-groove') {
-      // Exact linear V-shaped cross section matching a 30° engraving bit
-      for (let i = 0; i < count; i++) {
-        const dSq = bestDistSq[i];
-        if (dSq < radiusSq && frameMask[i] <= 0.05) {
-          const normDist = Math.sqrt(dSq) / radiusMm; // 0 at center, 1 at rim
-          const factor = Math.max(0, 1 - normDist);
-          gpxMask[i] = factor;
-          heightsMm[i] = Math.max(minSafeGrooveZ, heightsMm[i] - factor * settings.gpxDepthMm);
-        }
-      }
-    } else {
-      // Raised flat-topped beveled ridge
-      const flatCrownFrac = 0.42;
-      const rampSpan = 1 - flatCrownFrac;
-      for (let i = 0; i < count; i++) {
-        const dSq = bestDistSq[i];
-        if (dSq < radiusSq && frameMask[i] <= 0.05) {
-          const normDist = Math.sqrt(dSq) / radiusMm;
-          let factor: number;
-          if (normDist <= flatCrownFrac) {
-            factor = 1;
-          } else {
-            const u = (1 - normDist) / rampSpan;
-            factor = u * u * (3 - 2 * u);
-          }
-          gpxMask[i] = factor;
-          heightsMm[i] = Math.min(maxAllowedZ, heightsMm[i] + factor * settings.gpxDepthMm);
-        }
-      }
-    }
-  }
+  // 6. Smooth spline-swept 3D GPX raised ridge meshes (zero grid stair-stepping)
+  const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
+  const ribbonResult =
+    visibleTracks.length > 0 && settings.gpxDepthMm > 0 && settings.gpxWidthMm > 0
+      ? buildGpxRibbonMeshes({
+          tracks,
+          bounds,
+          cols,
+          rows,
+          printWidthMm,
+          printDepthMm,
+          innerMinX,
+          innerMaxX,
+          innerMinY,
+          innerMaxY,
+          heightsMm,
+          elevNorm,
+          ridgeWidthMm: settings.gpxWidthMm,
+          ridgeHeightMm: settings.gpxDepthMm,
+          maxAllowedZ,
+        })
+      : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };
 
   // 7. Apply integral raised frame rim (clamped to <= baseThickness + maxReliefCap)
   if (settings.frameEnabled && frameWidthMm > 0) {
@@ -411,8 +302,7 @@ export function processTerrain(
     }
   }
 
-  // Final height & relief stats
-  const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
+  // Final height & relief stats (including raised GPX ribbon peaks)
   let maxHeightMm = settings.baseThicknessMm;
   let maxTerrainOnlyMm = settings.baseThicknessMm;
   for (let i = 0; i < count; i++) {
@@ -422,6 +312,13 @@ export function processTerrain(
     if (heightsMm[i] > maxHeightMm) maxHeightMm = heightsMm[i];
     if (frameMask[i] < 0.5 && heightsMm[i] > maxTerrainOnlyMm) {
       maxTerrainOnlyMm = heightsMm[i];
+    }
+  }
+  for (const seg of ribbonResult.segments) {
+    for (let i = 2; i < seg.positions.length; i += 3) {
+      const z = seg.positions[i];
+      if (z > maxHeightMm) maxHeightMm = z;
+      if (z > maxTerrainOnlyMm) maxTerrainOnlyMm = z;
     }
   }
 
@@ -447,10 +344,8 @@ export function processTerrain(
     elevNorm,
     waterMask,
     contourMask,
-    gpxMask,
-    gpxStyle: settings.gpxStyle,
-    gpxTrackIdx,
+    ribbonMeshes: ribbonResult.segments,
     frameMask,
-    gpxCoverageCount,
+    gpxCoverageCount: ribbonResult.gpxCoverageCount,
   };
 }

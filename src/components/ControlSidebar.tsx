@@ -341,31 +341,9 @@ export function ControlSidebar({
               )}
 
               <div className="field-row">
-                <span className="field-label">Route carve style</span>
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    id="gpx-style-raised"
-                    className={`secondary-btn ${settings.gpxStyle === 'raised' ? 'active' : ''}`}
-                    onClick={() => onSettingsChange({ gpxStyle: 'raised' })}
-                  >
-                    Raised ridge
-                  </button>
-                  <button
-                    type="button"
-                    id="gpx-style-vgroove"
-                    className={`secondary-btn ${settings.gpxStyle === 'v-groove' ? 'active' : ''}`}
-                    onClick={() => onSettingsChange({ gpxStyle: 'v-groove' })}
-                  >
-                    V-groove
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-gpx-width" className="field-label">
-                    {settings.gpxStyle === 'v-groove' ? 'Groove width' : 'Ridge width'}
+                    Ridge width
                   </label>
                   <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
                 </div>
@@ -384,7 +362,7 @@ export function ControlSidebar({
               <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-gpx-depth" className="field-label">
-                    {settings.gpxStyle === 'v-groove' ? 'Groove depth' : 'Ridge height'}
+                    Ridge height
                   </label>
                   <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
                 </div>

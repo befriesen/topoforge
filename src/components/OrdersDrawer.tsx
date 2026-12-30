@@ -279,9 +279,7 @@ export function OrdersDrawer({
                         {order.settings.outputSizeMm}×{order.settings.outputSizeMm}mm ·{' '}
                         {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
                         {order.tracks.length > 0
-                          ? `${order.tracks.length} GPX (${
-                              order.settings.gpxStyle === 'v-groove' ? 'V-Groove' : 'Raised'
-                            })`
+                          ? `${order.tracks.length} GPX (Raised ridge)`
                           : 'No GPX'}
                       </div>
                       {order.engravingText && (
