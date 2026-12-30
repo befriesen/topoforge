@@ -480,7 +480,6 @@ export function App() {
     (locked: boolean) => {
       setSettings((prev) => ({ ...prev, lockSquare: locked }));
       if (locked) {
-        autoApplyExagRef.current = true;
         const squared = makeBoundsSquare(liveBounds);
         setLiveBounds(squared);
         setCommittedBounds(squared);
@@ -954,7 +953,6 @@ export function App() {
             onBasemapChange={setBasemap}
             onBoundsLiveChange={setLiveBounds}
             onBoundsCommit={(committed) => {
-              autoApplyExagRef.current = true;
               setLiveBounds(committed);
               setCommittedBounds(committed);
               setPreviewQuality('fast');
