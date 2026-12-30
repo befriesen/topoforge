@@ -344,13 +344,21 @@ export function MapPane({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      pitch: 45,
+      pitch: 55,
       bearing: 0,
-      maxPitch: 68,
+      maxPitch: 75,
       center: [(initial.east + initial.west) / 2, (initial.north + initial.south) / 2],
       zoom: 11.5,
       style: {
         version: 8,
+        sky: {
+          'sky-color': '#dce6f0',
+          'horizon-color': '#f4f4f2',
+          'fog-color': '#ededeb',
+          'sky-horizon-blend': 0.5,
+          'horizon-fog-blend': 0.6,
+          'fog-ground-blend': 0.8,
+        },
         sources: {
           basemap: {
             type: 'raster',
@@ -359,7 +367,17 @@ export function MapPane({
             maxzoom: initialCfg.maxzoom,
             attribution: initialCfg.attribution,
           },
-          'terrarium-dem': {
+          // MapLibre requires separate raster-dem sources for 3D terrain vs hillshade
+          'terrain-dem': {
+            type: 'raster-dem',
+            tiles: [
+              'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+            ],
+            tileSize: 256,
+            encoding: 'terrarium',
+            maxzoom: 14,
+          },
+          'hillshade-dem': {
             type: 'raster-dem',
             tiles: [
               'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
@@ -386,8 +404,8 @@ export function MapPane({
           },
         },
         terrain: {
-          source: 'terrarium-dem',
-          exaggeration: 1.35,
+          source: 'terrain-dem',
+          exaggeration: 2.0,
         },
         layers: [
           {
@@ -398,12 +416,12 @@ export function MapPane({
           {
             id: 'terrain-hillshade',
             type: 'hillshade',
-            source: 'terrarium-dem',
+            source: 'hillshade-dem',
             paint: {
-              'hillshade-exaggeration': 0.32,
-              'hillshade-shadow-color': '#1c1917',
+              'hillshade-exaggeration': 0.45,
+              'hillshade-shadow-color': '#18181b',
               'hillshade-highlight-color': '#ffffff',
-              'hillshade-accent-color': '#57534e',
+              'hillshade-accent-color': '#52525b',
             },
           },
           {
@@ -464,12 +482,13 @@ export function MapPane({
 
     map.on('load', () => {
       mapLoadedRef.current = true;
+      map.setTerrain({ source: 'terrain-dem', exaggeration: 2.0 });
       map.fitBounds(
         [
           [initial.west, initial.south],
           [initial.east, initial.north],
         ],
-        { padding: 72, pitch: 45, duration: 0 }
+        { padding: 72, pitch: 55, duration: 0 }
       );
       syncSelectionGeometry(boundsRef.current, rotationRef.current);
     });
@@ -673,7 +692,7 @@ export function MapPane({
         [bounds.west, bounds.south],
         [bounds.east, bounds.north],
       ],
-      { padding: 72, pitch: tilted3DRef.current ? 45 : 0, duration: 550 }
+      { padding: 72, pitch: tilted3DRef.current ? 55 : 0, duration: 550 }
     );
   }, [fitRequestVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -699,8 +718,9 @@ export function MapPane({
     setTilted3D(next);
     const map = mapRef.current;
     if (!map) return;
+    map.setTerrain(next ? { source: 'terrain-dem', exaggeration: 2.0 } : null);
     map.easeTo({
-      pitch: next ? 45 : 0,
+      pitch: next ? 55 : 0,
       duration: 380,
     });
   };
