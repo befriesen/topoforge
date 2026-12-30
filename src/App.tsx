@@ -77,7 +77,7 @@ const INITIAL_SETTINGS: ModelSettings = {
   gpxStyle: 'raised',
   gpxWidthMm: 2.0,
   gpxDepthMm: 2.0,
-  gpxSmoothing: 3,
+  gpxSmoothing: 1,
   labelEnabled: false,
   labelText: '',
   labelFont: 'sans',
