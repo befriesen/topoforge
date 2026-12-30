@@ -113,7 +113,7 @@ export function App() {
 
   const [settings, setSettings] = useState<ModelSettings>(INITIAL_SETTINGS);
   const [woodSpecies, setWoodSpecies] = useState<WoodSpeciesId>('walnut');
-  const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('walnut');
+  const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('neutral');
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('fast');
   const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>('auto');
   const [basemap, setBasemap] = useState<BasemapId>('esri-topo');
@@ -121,6 +121,7 @@ export function App() {
   const [mobileStep, setMobileStep] = useState<MobileStep>('map');
 
   const [tracks, setTracks] = useState<GpxTrack[]>([]);
+  const [pendingGpxTracks, setPendingGpxTracks] = useState<GpxTrack[] | null>(null);
   const [gpxError, setGpxError] = useState<string | null>(null);
 
   const [elevationGrid, setElevationGrid] = useState<ElevationGrid | null>(null);
@@ -543,12 +544,15 @@ export function App() {
       if (errors.length > 0) setGpxError(errors.join(' '));
 
       if (parsed.length > 0) {
-        const nextTracks = [...tracks, ...parsed];
-        setTracks(nextTracks);
-        frameTracks(
-          nextTracks.filter((t) => t.visible),
-          settings.lockSquare
-        );
+        if (tracks.length > 0) {
+          setPendingGpxTracks(parsed);
+        } else {
+          setTracks(parsed);
+          frameTracks(
+            parsed.filter((t) => t.visible),
+            settings.lockSquare
+          );
+        }
       }
     },
     [tracks, settings.lockSquare, frameTracks]
@@ -557,10 +561,27 @@ export function App() {
   const handleLoadSampleGpx = useCallback(() => {
     setGpxError(null);
     const sample = parseGpxText(SAMPLE_RUNDLE_GPX, 'mount-rundle-traverse.gpx', tracks.length);
-    const nextTracks = [...tracks, sample];
-    setTracks(nextTracks);
-    frameTracks([sample], settings.lockSquare);
+    if (tracks.length > 0) {
+      setPendingGpxTracks([sample]);
+    } else {
+      setTracks([sample]);
+      frameTracks([sample], settings.lockSquare);
+    }
   }, [tracks, settings.lockSquare, frameTracks]);
+
+  const handleResolvePendingGpx = useCallback(
+    (mode: 'keep' | 'discard') => {
+      if (!pendingGpxTracks) return;
+      const nextTracks = mode === 'keep' ? [...tracks, ...pendingGpxTracks] : pendingGpxTracks;
+      setTracks(nextTracks);
+      setPendingGpxTracks(null);
+      frameTracks(
+        nextTracks.filter((t) => t.visible),
+        settings.lockSquare
+      );
+    },
+    [pendingGpxTracks, tracks, settings.lockSquare, frameTracks]
+  );
 
   const handleToggleTrackVisibility = useCallback((id: string) => {
     setTracks((prev) => prev.map((t) => (t.id === id ? { ...t, visible: !t.visible } : t)));
@@ -978,6 +999,61 @@ export function App() {
       />
 
       <ExamplePhotoModal open={exampleModalOpen} onClose={() => setExampleModalOpen(false)} />
+
+      {pendingGpxTracks && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keep or discard previous GPX"
+          onClick={() => setPendingGpxTracks(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 420 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2>Replace existing GPX route?</h2>
+            </div>
+            <div className="modal-body" style={{ padding: '16px 20px' }}>
+              <p className="field-hint" style={{ fontSize: 13, margin: 0 }}>
+                You already have {tracks.length}{' '}
+                {tracks.length === 1 ? 'GPX route' : 'GPX routes'} loaded. Keep{' '}
+                {tracks.length === 1 ? 'it' : 'them'} alongside{' '}
+                <strong>{pendingGpxTracks.map((t) => t.name).join(', ')}</strong>, or discard the
+                previous {tracks.length === 1 ? 'route' : 'routes'}?
+              </p>
+              <div className="btn-row" style={{ marginTop: 16 }}>
+                <button
+                  type="button"
+                  id="gpx-discard-previous"
+                  className="primary-btn"
+                  onClick={() => handleResolvePendingGpx('discard')}
+                >
+                  Discard previous
+                </button>
+                <button
+                  type="button"
+                  id="gpx-keep-previous"
+                  className="secondary-btn"
+                  onClick={() => handleResolvePendingGpx('keep')}
+                >
+                  Keep both
+                </button>
+              </div>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ width: '100%', marginTop: 8 }}
+                onClick={() => setPendingGpxTracks(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(IS_ADMIN_SITE || IS_STATIC_SITE) && (
         <ShopAuthModal

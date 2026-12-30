@@ -430,6 +430,12 @@ export function Preview3DPane({
         keyLightRef.current.intensity = 2.05;
         keyLightRef.current.position.set(210, 155, 140);
         rimLightRef.current.intensity = 0.42;
+      } else if (isWood) {
+        // Crisp warm raking light so wood grain stays subtle while contours read clearly
+        hemiLightRef.current.intensity = 0.66;
+        keyLightRef.current.intensity = 1.82;
+        keyLightRef.current.position.set(195, 190, 145);
+        rimLightRef.current.intensity = 0.48;
       } else {
         hemiLightRef.current.intensity = 0.92;
         keyLightRef.current.intensity = 1.5;

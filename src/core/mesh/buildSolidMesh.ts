@@ -80,7 +80,9 @@ function sampleWoodGrain(
   const ringCoord = (yMm * 0.34 + warp) * 0.85 + zMm * 1.15;
   const ringWave = Math.sin(ringCoord * 1.65) * 0.5 + 0.5;
   const fiber = Math.sin(yMm * 2.4 + Math.sin(xMm * 0.08) * 3.0) * 0.5 + 0.5;
-  const t = Math.pow(ringWave, 1.55) * 0.78 + fiber * 0.22;
+  const rawT = Math.pow(ringWave, 1.15) * 0.72 + fiber * 0.28;
+  // Subtle grain contrast so wood reads naturally without overpowering terrain relief
+  const t = 0.5 + (rawT - 0.5) * 0.42;
 
   return [
     palette.dark[0] + (palette.light[0] - palette.dark[0]) * t,
@@ -397,14 +399,35 @@ function buildPreviewArrays(
     if (woodPalette) {
       [r, g, b] = sampleWoodGrain(px, py, pz, woodPalette);
       if (waterMask[i] === 1) {
-        r *= 0.88;
-        g *= 0.88;
-        b *= 0.88;
-      }
-      if (frameMask[i] > 0.5) {
+        r *= 0.86;
+        g *= 0.86;
+        b *= 0.86;
+      } else if (frameMask[i] > 0.5) {
         r = Math.min(1, r * 1.04);
         g = Math.min(1, g * 1.04);
         b = Math.min(1, b * 1.04);
+      } else {
+        // Carry over neutral-style curvature AO + slope shading so terrain contours read clearly on wood
+        const row = (i / cols) | 0;
+        const col = i - row * cols;
+        const rUp = row > 0 ? row - 1 : row;
+        const rDn = row < rows - 1 ? row + 1 : row;
+        const cLt = col > 0 ? col - 1 : col;
+        const cRt = col < cols - 1 ? col + 1 : col;
+        const avgNeighborZ =
+          (stlPositions[(rUp * cols + col) * 3 + 2] +
+            stlPositions[(rDn * cols + col) * 3 + 2] +
+            stlPositions[(row * cols + cLt) * 3 + 2] +
+            stlPositions[(row * cols + cRt) * 3 + 2]) *
+          0.25;
+        const curvature = Math.max(-1, Math.min(1, (pz - avgNeighborZ) * 2.2));
+        const nz = Math.max(0, Math.min(1, topNormals[i * 3 + 2]));
+        const slopeFactor = 0.88 + 0.12 * nz;
+        const elevShade = 0.86 + elevNorm[i] * 0.24;
+        const mult = Math.max(0.62, Math.min(1.24, elevShade * slopeFactor + curvature * 0.14));
+        r = Math.min(1, r * mult);
+        g = Math.min(1, g * mult);
+        b = Math.min(1, b * mult);
       }
     } else if (isNeutral) {
       if (frameMask[i] > 0.5) {
