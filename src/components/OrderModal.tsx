@@ -188,28 +188,28 @@ export function OrderModal({
                     onClick={() => handleCopyId(submittedOrder.id)}
                   >
                     {copiedId ? <ClipboardCheck size={13} /> : <Copy size={13} />}
-                    {copiedId ? 'Copied!' : IS_ETSY_SITE ? 'Copy Code for Etsy' : 'Copy ID'}
+                    {copiedId ? 'Copied' : IS_ETSY_SITE ? 'Copy code for Etsy' : 'Copy ID'}
                   </button>
                 </div>
 
                 {IS_ETSY_SITE ? (
                   <ol className="etsy-steps-list">
                     <li>
-                      Click <strong>Copy Code for Etsy</strong> above (<code>{submittedOrder.id}</code>).
+                      Click <strong>Copy code for Etsy</strong> above (<code>{submittedOrder.id}</code>)
                     </li>
                     <li>
-                      Return to our Etsy listing and paste <strong>{submittedOrder.id}</strong> into
-                      the <strong>Personalization</strong> box before completing your Etsy purchase.
+                      Return to the Etsy listing and paste <strong>{submittedOrder.id}</strong> into
+                      the <strong>Personalization</strong> box before checkout
                     </li>
                   </ol>
                 ) : (
                   <p className="field-hint" style={{ marginTop: 6 }}>
-                    We have saved your exact map bounds,{' '}
-                    <strong>{WOOD_PALETTES[submittedOrder.woodSpecies].label}</strong> wood choice,{' '}
+                    Saved your map bounds,{' '}
+                    <strong>{WOOD_PALETTES[submittedOrder.woodSpecies].label}</strong> wood,{' '}
                     {submittedOrder.settings.shadowboxFrame
-                      ? 'Black Shadowbox Frame'
+                      ? 'black shadowbox frame'
                       : 'unframed block'}
-                    , and {submittedOrder.tracks.length} GPX route(s).
+                    , and {submittedOrder.tracks.length} GPX route(s)
                   </p>
                 )}
               </div>
@@ -232,8 +232,8 @@ export function OrderModal({
                   className="primary-btn"
                   style={{ height: 36, textDecoration: 'none', gridColumn: 'span 2' }}
                 >
-                  <ExternalLink size={14} />
-                  <span>Return to Etsy Listing</span>
+                  <ExternalLink size={14} strokeWidth={1.6} />
+                  <span>Return to Etsy listing</span>
                 </a>
               )}
               {!IS_ETSY_SITE && !IS_DIRECT_SITE && (
@@ -244,8 +244,8 @@ export function OrderModal({
                   style={{ height: 36 }}
                   onClick={() => downloadOrderConfig(submittedOrder)}
                 >
-                  <FileDown size={15} />
-                  <span>Download Order Config</span>
+                  <FileDown size={15} strokeWidth={1.6} />
+                  <span>Download order config</span>
                 </button>
               )}
               <button
@@ -257,8 +257,8 @@ export function OrderModal({
                 }}
                 onClick={handleCopyShareLink}
               >
-                <Link2 size={14} />
-                <span>{copiedLink ? 'Preview Link Copied!' : 'Copy Shareable Preview Link'}</span>
+                <Link2 size={14} strokeWidth={1.6} />
+                <span>{copiedLink ? 'Preview link copied' : 'Copy shareable preview link'}</span>
               </button>
             </div>
 

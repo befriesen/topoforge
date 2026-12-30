@@ -114,6 +114,8 @@ export interface MeshStats {
   reliefCapped: boolean;
   /** Exact maximum vertical exaggeration possible before exceeding maxReliefMm */
   maxPossibleExaggeration: number;
+  /** Smart default exaggeration aiming for 13mm relief (or >= 1.0x / closest possible) */
+  recommendedExaggeration: number;
   /** Effective vertical exaggeration applied to the terrain */
   effectiveExaggeration: number;
   /** Name of the elevation data source used */

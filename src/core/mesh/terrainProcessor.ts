@@ -9,6 +9,7 @@ export interface ProcessedTerrain {
   actualReliefMm: number;
   reliefCapped: boolean;
   maxPossibleExaggeration: number;
+  recommendedExaggeration: number;
   effectiveExaggeration: number;
   sourceName: string;
   minElevM: number;
@@ -236,6 +237,16 @@ export function processTerrain(
     0.1,
     Math.min(8.0, Math.floor(rawMaxExag * 100) / 100)
   );
+
+  // Smart default: aim for 13mm terrain relief unless that would be < 1.0x,
+  // in which case target 1.0x (or as close to 1.0x as possible within maxReliefMm).
+  const targetReliefMm = Math.min(13.0, terrainBudgetMm);
+  const exagFor13mm = reliefAt1xMm > 1e-4 ? targetReliefMm / reliefAt1xMm : 1.0;
+  const recommendedExaggeration =
+    exagFor13mm < 1.0
+      ? Math.min(1.0, maxPossibleExaggeration)
+      : Math.min(maxPossibleExaggeration, Math.floor(exagFor13mm * 100) / 100);
+
   const effectiveExaggeration = Math.min(settings.verticalExaggeration, maxPossibleExaggeration);
   const reliefCapped = settings.verticalExaggeration >= maxPossibleExaggeration - 1e-6;
 
@@ -425,6 +436,7 @@ export function processTerrain(
     actualReliefMm,
     reliefCapped,
     maxPossibleExaggeration,
+    recommendedExaggeration,
     effectiveExaggeration,
     sourceName: grid.sourceName,
     minElevM,

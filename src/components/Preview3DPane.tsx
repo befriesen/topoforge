@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Box, Grid3X3, Loader2, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { Box, Grid3X3, Loader2, RotateCcw } from 'lucide-react';
 import type { AppMode, MeshStats, PreviewMaterialMode, PreviewQuality } from '../core/types';
 
 interface Preview3DPaneProps {
@@ -227,7 +227,7 @@ export function Preview3DPane({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#eae7df');
+    scene.background = new THREE.Color('#ededeb');
     sceneRef.current = scene;
 
     const width = container.clientWidth || 600;
@@ -497,7 +497,6 @@ export function Preview3DPane({
               onClick={() => onPreviewQualityChange('fast')}
               title="Fast 120×120 interactive preview"
             >
-              <Zap size={12} />
               Fast
             </button>
             <button
@@ -507,7 +506,6 @@ export function Preview3DPane({
               onClick={() => onPreviewQualityChange('full')}
               title="Full-resolution 350×350 detailed preview"
             >
-              <Sparkles size={12} />
               Full-Res
             </button>
           </div>

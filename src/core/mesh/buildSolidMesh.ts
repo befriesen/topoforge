@@ -230,6 +230,7 @@ export function buildSolidMeshRaw(
     actualReliefMm: terrain.actualReliefMm,
     reliefCapped: terrain.reliefCapped,
     maxPossibleExaggeration: terrain.maxPossibleExaggeration,
+    recommendedExaggeration: terrain.recommendedExaggeration,
     effectiveExaggeration: terrain.effectiveExaggeration,
     sourceName: terrain.sourceName,
     minElevM: terrain.minElevM,

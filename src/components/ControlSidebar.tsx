@@ -3,23 +3,16 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Compass,
   CreditCard,
   Crosshair,
   Download,
   Eye,
   EyeOff,
-  Frame,
-  Layers,
   Maximize2,
-  Route,
-  Ruler,
   Send,
-  SlidersHorizontal,
   Square,
   Tag,
   Trash2,
-  TreePine,
   Upload,
 } from 'lucide-react';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
@@ -121,11 +114,11 @@ export function ControlSidebar({
       <div className="sidebar-scroll">
         {appMode === 'shop' && activeOrderId && (
           <div className="active-order-banner">
-            Loaded Order <strong>{activeOrderId}</strong>
+            Loaded order <strong>{activeOrderId}</strong>
           </div>
         )}
 
-        {/* 1. Wood Species, Neutral Preview & Shadowbox Frame */}
+        {/* 1. Wood & frame */}
         <div className="control-section">
           <button
             type="button"
@@ -134,17 +127,20 @@ export function ControlSidebar({
             aria-expanded={openSections.woodAndFrame}
           >
             <span className="section-header-left">
-              <TreePine size={15} className="section-header-icon" />
-              <span>Wood &amp; Frame</span>
+              <span>Wood &amp; frame</span>
             </span>
-            {openSections.woodAndFrame ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            {openSections.woodAndFrame ? (
+              <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            )}
           </button>
 
           {openSections.woodAndFrame && (
             <div className="section-body">
               <div className="field-row">
                 <div className="field-label-row">
-                  <span className="field-label">Wood Species</span>
+                  <span className="field-label">Wood species</span>
                   <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
                 </div>
                 <div className="wood-swatch-grid">
@@ -165,11 +161,10 @@ export function ControlSidebar({
                 </div>
               </div>
 
-              {/* Neutral Color Contour Inspection Toggle */}
               <div className="toggle-row">
                 <div className="toggle-label-group">
-                  <span className="field-label">Neutral Contour Preview</span>
-                  <span className="field-hint">Matte grey view to inspect relief without grain</span>
+                  <span className="field-label">Neutral preview</span>
+                  <span className="field-hint">Matte grey view without wood grain</span>
                 </div>
                 <button
                   type="button"
@@ -185,14 +180,10 @@ export function ControlSidebar({
                 </button>
               </div>
 
-              {/* Black Shadowbox Display Frame Toggle */}
               <div className="toggle-row">
                 <div className="toggle-label-group">
-                  <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Frame size={13} style={{ color: 'var(--accent-primary)' }} />
-                    Black Shadowbox Frame
-                  </span>
-                  <span className="field-hint">Float-mounted on white mat inside black frame</span>
+                  <span className="field-label">Black shadowbox frame</span>
+                  <span className="field-hint">Float-mounted on white mat</span>
                 </div>
                 <button
                   type="button"
@@ -207,7 +198,7 @@ export function ControlSidebar({
               </div>
 
               <div className="field-label-row">
-                <span className="field-label">Carving Stock Size</span>
+                <span className="field-label">Stock size</span>
                 <span className="field-value">
                   {settings.outputSizeMm} × {settings.outputSizeMm} mm
                 </span>
@@ -216,7 +207,7 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 2. GPX Routes (Raised Ridge or V-Shaped Groove) */}
+        {/* 2. GPX trail */}
         <div className="control-section">
           <button
             type="button"
@@ -225,11 +216,14 @@ export function ControlSidebar({
             aria-expanded={openSections.gpx}
           >
             <span className="section-header-left">
-              <Route size={15} className="section-header-icon" />
-              <span>GPX Trail Overlay</span>
+              <span>GPX trail</span>
               {tracks.length > 0 && <span className="section-count-badge">{tracks.length}</span>}
             </span>
-            {openSections.gpx ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            {openSections.gpx ? (
+              <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            )}
           </button>
 
           {openSections.gpx && (
@@ -270,9 +264,9 @@ export function ControlSidebar({
                   }
                 }}
               >
-                <Upload size={18} style={{ color: 'var(--accent-trail)' }} />
-                <p className="gpx-dropzone-title">Drop .gpx file(s) or click to upload</p>
-                <p className="gpx-dropzone-sub">Add your hike, run, ski tour, or bike route</p>
+                <Upload size={16} strokeWidth={1.6} style={{ color: 'var(--text-secondary)' }} />
+                <p className="gpx-dropzone-title">Drop .gpx file or click to upload</p>
+                <p className="gpx-dropzone-sub">Hike, run, ski tour, or bike route</p>
               </div>
 
               <div className="btn-row">
@@ -282,7 +276,6 @@ export function ControlSidebar({
                   className="secondary-btn"
                   onClick={onLoadSampleGpx}
                 >
-                  <Route size={13} />
                   Sample GPX
                 </button>
                 <button
@@ -292,8 +285,8 @@ export function ControlSidebar({
                   disabled={tracks.filter((t) => t.visible).length === 0}
                   onClick={() => onAutoFrameGpx()}
                 >
-                  <Crosshair size={13} />
-                  Auto-Frame
+                  <Crosshair size={14} strokeWidth={1.6} />
+                  Auto-frame
                 </button>
               </div>
 
@@ -324,7 +317,7 @@ export function ControlSidebar({
                         title="Frame map to this route"
                         onClick={() => onAutoFrameGpx(track.id)}
                       >
-                        <Crosshair size={13} />
+                        <Crosshair size={14} strokeWidth={1.6} />
                       </button>
                       <button
                         type="button"
@@ -332,7 +325,7 @@ export function ControlSidebar({
                         title={track.visible ? 'Hide route' : 'Show route'}
                         onClick={() => onToggleTrackVisibility(track.id)}
                       >
-                        {track.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                        {track.visible ? <Eye size={14} strokeWidth={1.6} /> : <EyeOff size={14} strokeWidth={1.6} />}
                       </button>
                       <button
                         type="button"
@@ -340,16 +333,15 @@ export function ControlSidebar({
                         title="Remove route"
                         onClick={() => onRemoveTrack(track.id)}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} strokeWidth={1.6} />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
 
-              {/* Raised Ridge vs V-Shaped Groove */}
               <div className="field-row">
-                <span className="field-label">Route Carve Style</span>
+                <span className="field-label">Route carve style</span>
                 <div className="btn-row">
                   <button
                     type="button"
@@ -357,7 +349,7 @@ export function ControlSidebar({
                     className={`secondary-btn ${settings.gpxStyle === 'raised' ? 'active' : ''}`}
                     onClick={() => onSettingsChange({ gpxStyle: 'raised' })}
                   >
-                    Raised Ridge
+                    Raised ridge
                   </button>
                   <button
                     type="button"
@@ -365,7 +357,7 @@ export function ControlSidebar({
                     className={`secondary-btn ${settings.gpxStyle === 'v-groove' ? 'active' : ''}`}
                     onClick={() => onSettingsChange({ gpxStyle: 'v-groove' })}
                   >
-                    V-Groove
+                    V-groove
                   </button>
                 </div>
               </div>
@@ -373,14 +365,14 @@ export function ControlSidebar({
               <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-gpx-width" className="field-label">
-                    {settings.gpxStyle === 'v-groove' ? 'Groove Width' : 'Ridge Width'}
+                    {settings.gpxStyle === 'v-groove' ? 'Groove width' : 'Ridge width'}
                   </label>
                   <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
                 </div>
                 <input
                   id="slider-gpx-width"
                   type="range"
-                  className="studio-slider trail-slider"
+                  className="studio-slider"
                   min={0.8}
                   max={5}
                   step={0.2}
@@ -392,14 +384,14 @@ export function ControlSidebar({
               <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-gpx-depth" className="field-label">
-                    {settings.gpxStyle === 'v-groove' ? 'V-Groove Depth' : 'Ridge Height'}
+                    {settings.gpxStyle === 'v-groove' ? 'Groove depth' : 'Ridge height'}
                   </label>
                   <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
                 </div>
                 <input
                   id="slider-gpx-depth"
                   type="range"
-                  className="studio-slider trail-slider"
+                  className="studio-slider"
                   min={0.4}
                   max={3.5}
                   step={0.1}
@@ -411,7 +403,7 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 3. Terrain Relief & Style */}
+        {/* 3. Terrain & relief */}
         <div className="control-section">
           <button
             type="button"
@@ -420,10 +412,13 @@ export function ControlSidebar({
             aria-expanded={openSections.relief}
           >
             <span className="section-header-left">
-              <Compass size={15} className="section-header-icon" />
-              <span>Terrain &amp; Relief</span>
+              <span>Terrain &amp; relief</span>
             </span>
-            {openSections.relief ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            {openSections.relief ? (
+              <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            )}
           </button>
 
           {openSections.relief && (
@@ -431,7 +426,7 @@ export function ControlSidebar({
               {(appMode === 'shop' || IS_STATIC_SITE) && (
                 <div className="field-row">
                   <div className="field-label-row">
-                    <span className="field-label">Elevation Data Source</span>
+                    <span className="field-label">Elevation source</span>
                     <span className="field-value">
                       {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
                     </span>
@@ -455,7 +450,7 @@ export function ControlSidebar({
               )}
 
               <div className="field-label-row">
-                <span className="field-label">Selected Area</span>
+                <span className="field-label">Selected area</span>
                 <span className="field-value">
                   {formatDistance(dims.widthMeters)} × {formatDistance(dims.heightMeters)}
                 </span>
@@ -464,22 +459,21 @@ export function ControlSidebar({
               {dims.widthMeters > 60000 && (
                 <div className="guardrail-hint">
                   Large region selected ({(dims.widthMeters / 1000).toFixed(0)} km across). Zoom in
-                  for more dramatic mountain detail.
+                  for sharper mountain detail
                 </div>
               )}
               {dims.widthMeters < 1000 &&
                 stats &&
                 !stats.sourceName.includes('LiDAR') && (
                   <div className="guardrail-hint">
-                    Very tight area on 30 m terrain data—features may look smoother than in 1 m
-                    LiDAR regions.
+                    Tight area on 30 m terrain data; features look softer than in 1 m LiDAR regions
                   </div>
                 )}
 
               <div className="field-row">
                 <div className="field-label-row">
                   <label htmlFor="slider-exaggeration" className="field-label">
-                    Vertical Exaggeration
+                    Vertical exaggeration
                   </label>
                   <span className="field-value">
                     {(stats
@@ -493,7 +487,14 @@ export function ControlSidebar({
                   id="slider-exaggeration"
                   type="range"
                   className="studio-slider"
-                  min={stats ? Math.min(0.5, Math.max(0.1, Number((stats.maxPossibleExaggeration * 0.5).toFixed(2)))) : 0.5}
+                  min={
+                    stats
+                      ? Math.min(
+                          0.5,
+                          Math.max(0.1, Number((stats.maxPossibleExaggeration * 0.5).toFixed(2)))
+                        )
+                      : 0.5
+                  }
                   max={stats ? stats.maxPossibleExaggeration : 5}
                   step={0.01}
                   value={
@@ -507,17 +508,16 @@ export function ControlSidebar({
                 />
                 {stats && (
                   <p className="field-hint">
-                    Carved relief: <strong>{stats.actualReliefMm.toFixed(1)} mm</strong> of{' '}
-                    {settings.maxReliefMm} mm max (up to {stats.maxPossibleExaggeration.toFixed(2)}×)
+                    Relief {stats.actualReliefMm.toFixed(1)} of {settings.maxReliefMm} mm max (up to{' '}
+                    {stats.maxPossibleExaggeration.toFixed(2)}×)
                   </p>
                 )}
               </div>
 
-              {/* Sea-Level / Water Flattening */}
               <div className="toggle-row">
                 <div className="toggle-label-group">
-                  <span className="field-label">Flatten Water / Lakes</span>
-                  <span className="field-hint">Level flat pockets below elevation threshold</span>
+                  <span className="field-label">Flatten water</span>
+                  <span className="field-hint">Level flat pockets below elevation</span>
                 </div>
                 <button
                   type="button"
@@ -536,7 +536,7 @@ export function ControlSidebar({
                   <div className="field-row">
                     <div className="field-label-row">
                       <label htmlFor="slider-water-level" className="field-label">
-                        Water Elevation
+                        Water elevation
                       </label>
                       <span className="field-value">{settings.waterLevelM} m</span>
                     </div>
@@ -554,7 +554,7 @@ export function ControlSidebar({
                   <div className="field-row">
                     <div className="field-label-row">
                       <label htmlFor="slider-water-drop" className="field-label">
-                        Shoreline Step
+                        Shoreline step
                       </label>
                       <span className="field-value">{settings.waterDropMm.toFixed(1)} mm</span>
                     </div>
@@ -575,7 +575,7 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 4. Shop-Only Technical CNC Settings */}
+        {/* 4. Shop-only CNC settings */}
         {appMode === 'shop' && (
           <div className="control-section">
             <button
@@ -585,10 +585,13 @@ export function ControlSidebar({
               aria-expanded={openSections.cncShop}
             >
               <span className="section-header-left">
-                <SlidersHorizontal size={15} className="section-header-icon" />
-                <span>CNC Stock &amp; Mesh (Shop)</span>
+                <span>CNC stock &amp; mesh</span>
               </span>
-              {openSections.cncShop ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+              {openSections.cncShop ? (
+                <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+              ) : (
+                <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+              )}
             </button>
 
             {openSections.cncShop && (
@@ -600,7 +603,7 @@ export function ControlSidebar({
                     className={`secondary-btn ${settings.lockSquare ? 'active' : ''}`}
                     onClick={() => onToggleLockSquare(true)}
                   >
-                    <Square size={13} />
+                    <Square size={14} strokeWidth={1.6} />
                     Square 1:1
                   </button>
                   <button
@@ -609,16 +612,15 @@ export function ControlSidebar({
                     className={`secondary-btn ${!settings.lockSquare ? 'active' : ''}`}
                     onClick={() => onToggleLockSquare(false)}
                   >
-                    <Maximize2 size={13} />
-                    Free Rect
+                    <Maximize2 size={14} strokeWidth={1.6} />
+                    Free rect
                   </button>
                 </div>
 
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="slider-output-size" className="field-label">
-                      <Ruler size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-                      Stock Size
+                      Stock size
                     </label>
                     <span className="field-value">{settings.outputSizeMm} mm</span>
                   </div>
@@ -637,7 +639,7 @@ export function ControlSidebar({
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="slider-max-relief" className="field-label">
-                      Max Relief Cap
+                      Max relief cap
                     </label>
                     <span className="field-value">{settings.maxReliefMm.toFixed(1)} mm</span>
                   </div>
@@ -656,7 +658,7 @@ export function ControlSidebar({
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="slider-base-thickness" className="field-label">
-                      Base Thickness
+                      Base thickness
                     </label>
                     <span className="field-value">{settings.baseThicknessMm.toFixed(1)} mm</span>
                   </div>
@@ -675,7 +677,7 @@ export function ControlSidebar({
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="slider-resolution" className="field-label">
-                      Mesh Resolution
+                      STL resolution
                     </label>
                     <span className="field-value">{settings.meshResolution} pts</span>
                   </div>
@@ -694,7 +696,7 @@ export function ControlSidebar({
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="slider-smoothing" className="field-label">
-                      DEM Smoothing
+                      DEM smoothing
                     </label>
                     <span className="field-value">
                       {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
@@ -730,7 +732,7 @@ export function ControlSidebar({
                 </span>
               </div>
               <div className="spec-cell">
-                <span className="spec-label">Carved Relief</span>
+                <span className="spec-label">Carved relief</span>
                 <span className="spec-value">
                   {stats.actualReliefMm.toFixed(1)} / {settings.maxReliefMm} mm
                 </span>
@@ -740,18 +742,17 @@ export function ControlSidebar({
             {appMode === 'shop' && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="watertight-pill">
-                  <CheckCircle2 size={13} />
+                  <CheckCircle2 size={14} strokeWidth={1.6} />
                   Watertight Z-up STL
                 </span>
-                <span className="field-hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Layers size={11} />
+                <span className="field-hint">
                   {stats.gridCols}×{stats.gridRows} · {(stats.triangleCount / 1000).toFixed(0)}k tris
                 </span>
               </div>
             )}
           </>
         ) : (
-          <span className="field-hint">Fetching elevation tiles…</span>
+          <span className="field-hint">Loading elevation data…</span>
         )}
 
         {appMode === 'customer' ? (
@@ -765,18 +766,18 @@ export function ControlSidebar({
           >
             {IS_ETSY_SITE ? (
               <>
-                <Tag size={14} />
-                <span>Save Design for Etsy</span>
+                <Tag size={15} strokeWidth={1.6} />
+                <span>Save design for Etsy</span>
               </>
             ) : IS_DIRECT_SITE ? (
               <>
-                <CreditCard size={14} />
-                <span>Order &amp; Pay</span>
+                <CreditCard size={15} strokeWidth={1.6} />
+                <span>Order &amp; pay</span>
               </>
             ) : (
               <>
-                <Send size={14} />
-                <span>Submit Custom Order</span>
+                <Send size={15} strokeWidth={1.6} />
+                <span>Submit custom order</span>
               </>
             )}
           </button>
@@ -789,8 +790,8 @@ export function ControlSidebar({
             disabled={!canAct}
             onClick={onDownloadStl}
           >
-            <Download size={15} />
-            <span>Export Binary STL</span>
+            <Download size={15} strokeWidth={1.6} />
+            <span>Export binary STL</span>
           </button>
         )}
       </div>

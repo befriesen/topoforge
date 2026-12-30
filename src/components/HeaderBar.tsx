@@ -179,24 +179,24 @@ export function HeaderBar({
         <div>
           <h1 className="brand-title">
             {BRAND_NAME}
-            {appMode === 'shop' && <span className="shop-mode-pill">SHOP</span>}
+            {appMode === 'shop' && <span className="shop-mode-pill">Shop</span>}
           </h1>
-          <span className="brand-subtitle">Custom Carved Wood Maps</span>
+          <span className="brand-subtitle">Carved wood terrain maps</span>
         </div>
       </div>
 
       <div className="search-container" ref={wrapRef}>
         <div className="search-input-wrap">
           {searching ? (
-            <Loader2 size={15} className="search-icon spin" />
+            <Loader2 size={15} strokeWidth={1.6} className="search-icon spin" />
           ) : (
-            <Search size={15} className="search-icon" />
+            <Search size={15} strokeWidth={1.6} className="search-icon" />
           )}
           <input
             id="location-search-input"
             type="text"
             className="search-input"
-            placeholder="Search a peak, park, valley, or trail…"
+            placeholder="Search location"
             value={query}
             onFocus={() => setOpen(true)}
             onChange={(e) => {
@@ -214,7 +214,7 @@ export function HeaderBar({
               }}
               aria-label="Clear search"
             >
-              <X size={14} />
+              <X size={14} strokeWidth={1.6} />
             </button>
           )}
         </div>
@@ -223,7 +223,7 @@ export function HeaderBar({
           <div className="search-dropdown" role="listbox">
             {results.length > 0 && (
               <>
-                <div className="search-section-label">Search Results</div>
+                <div className="search-section-label">Search results</div>
                 {results.map((r) => {
                   const parts = r.display_name.split(',');
                   return (
@@ -234,8 +234,9 @@ export function HeaderBar({
                       onClick={() => handlePickResult(r)}
                     >
                       <MapPin
-                        size={14}
-                        style={{ marginTop: 2, color: 'var(--accent-primary)', flexShrink: 0 }}
+                        size={15}
+                        strokeWidth={1.6}
+                        style={{ marginTop: 2, color: 'var(--text-muted)', flexShrink: 0 }}
                       />
                       <span>
                         <span className="search-item-title">{parts[0]}</span>
@@ -247,7 +248,7 @@ export function HeaderBar({
               </>
             )}
 
-            <div className="search-section-label">Featured Landscapes</div>
+            <div className="search-section-label">Featured places</div>
             {FAMOUS_PLACES.map((place) => (
               <button
                 key={place.name}
@@ -256,8 +257,9 @@ export function HeaderBar({
                 onClick={() => handlePickFamous(place)}
               >
                 <Mountain
-                  size={14}
-                  style={{ marginTop: 2, color: 'var(--accent-trail)', flexShrink: 0 }}
+                  size={15}
+                  strokeWidth={1.6}
+                  style={{ marginTop: 2, color: 'var(--text-muted)', flexShrink: 0 }}
                 />
                 <span>
                   <span className="search-item-title">{place.name}</span>
@@ -280,8 +282,8 @@ export function HeaderBar({
               onClick={onOpenExamplePhoto}
               title="See a real finished wood carving"
             >
-              <ImageIcon size={14} />
-              <span>Real Example</span>
+              <ImageIcon size={15} strokeWidth={1.6} />
+              <span>Example</span>
             </button>
 
             <button
@@ -292,8 +294,8 @@ export function HeaderBar({
               onClick={handleShareClick}
               title="Copy shareable link to this map design"
             >
-              {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
-              <span>{copiedLink ? 'Copied!' : 'Share'}</span>
+              {copiedLink ? <Check size={15} strokeWidth={1.6} /> : <Link2 size={15} strokeWidth={1.6} />}
+              <span>{copiedLink ? 'Copied' : 'Share'}</span>
             </button>
           </>
         )}

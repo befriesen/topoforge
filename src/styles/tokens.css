@@ -1,43 +1,48 @@
 :root {
-  /* Architectural Cartography Studio Palette */
-  --bg-app: #f4f2ec;
+  /* Unslop Neutral Graphite Ramp — the carved wood & map carry the color */
+  --bg-app: #f5f5f4;
   --bg-surface: #ffffff;
-  --bg-subtle: #efede6;
-  --bg-hover: #e7e4db;
-  --bg-canvas-3d: #eae7df;
+  --bg-subtle: #efefee;
+  --bg-hover: #e7e7e5;
+  --bg-canvas-3d: #ededeb;
 
-  --border-subtle: #e2dfd6;
-  --border-strong: #cbc7bc;
+  /* Quiet hairline borders */
+  --border-subtle: rgba(24, 24, 27, 0.08);
+  --border-strong: rgba(24, 24, 27, 0.16);
 
-  --text-primary: #1a1e23;
-  --text-secondary: #4e5660;
-  --text-muted: #767e88;
+  /* Three disciplined text roles */
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
 
-  /* Forest Pine Primary + Terracotta Trail Accent */
-  --accent-primary: #1d5b4c;
-  --accent-primary-hover: #16483c;
-  --accent-primary-soft: rgba(29, 91, 76, 0.1);
+  /* Single chrome accent (high-contrast workshop pine) */
+  --accent-primary: #1b4d3e;
+  --accent-primary-hover: #143d31;
+  --accent-primary-soft: rgba(27, 77, 62, 0.08);
 
-  --accent-trail: #c85a32;
-  --accent-trail-soft: rgba(200, 90, 50, 0.12);
+  /* Toned semantic colors (only for status meaning) */
+  --status-ok: #1b5e3f;
+  --status-warn: #9a4a0c;
+  --status-error: #a61c1c;
 
-  --status-ok: #1d6b47;
-  --status-warn: #b45309;
-  --status-error: #b91c1c;
-
-  /* Typography */
-  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  /* Typography — Inter UI + JetBrains Mono figures */
+  --font-display: 'Inter', system-ui, -apple-system, sans-serif;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  /* Geometry & Elevation */
+  /* Nested Radii (4px padding + 6px inner = 10px outer) */
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 14px;
-  --shadow-sm: 0 1px 2px rgba(20, 24, 28, 0.06);
-  --shadow-md: 0 6px 20px rgba(20, 24, 28, 0.09);
-  --shadow-lg: 0 14px 36px rgba(20, 24, 28, 0.14);
+  --radius-lg: 12px;
+
+  /* Neutral soft light-theme shadows */
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow-md: 0 4px 12px rgba(24, 24, 27, 0.08);
+  --shadow-lg: 0 12px 32px rgba(24, 24, 27, 0.12);
+
+  /* Single motion curve */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
 
   --header-height: 56px;
-  --sidebar-width: 344px;
+  --sidebar-width: 300px;
 }

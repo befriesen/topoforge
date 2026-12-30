@@ -256,8 +256,8 @@ export function MapPane({
         [initial.north, initial.east],
       ],
       {
-        color: '#c85a32',
-        weight: 2.2,
+        color: '#1b4d3e',
+        weight: 2,
         fill: false,
         interactive: false,
       }

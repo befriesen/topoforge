@@ -229,7 +229,7 @@ export function OrdersDrawer({
                   <div className="order-queue-top">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span className={`channel-badge ${isDirect ? 'direct' : 'etsy'}`}>
-                        {isDirect ? 'DIRECT' : 'ETSY'}
+                        {isDirect ? 'Direct' : 'Etsy'}
                       </span>
                       <span className="order-queue-id">{order.id}</span>
                       <span className="order-queue-date">{dateStr}</span>

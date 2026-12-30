@@ -157,6 +157,8 @@ export function App() {
 
   const prevGeoRef = useRef<SolidTerrainModel['previewGeometry'] | null>(null);
   const snapshotCaptureRef = useRef<(() => string | undefined) | null>(null);
+  /** Auto-targets 13mm relief (min 1.0x or closest possible) whenever a new map area loads */
+  const autoApplyExagRef = useRef<boolean>(true);
 
   const refreshAdminOrders = useCallback(async () => {
     if (!IS_ADMIN_SITE) return;
@@ -237,6 +239,7 @@ export function App() {
       }
       const shared = decodeDesignFromHash(h);
       if (shared) {
+        autoApplyExagRef.current = false;
         const [north, south, east, west] = shared.b;
         const b: GeoBounds = { north, south, east, west };
         setLocationLabel(shared.l || 'Shared Location');
@@ -326,7 +329,15 @@ export function App() {
           return;
         }
 
-        if (settings.verticalExaggeration > built.stats.maxPossibleExaggeration + 0.001) {
+        if (autoApplyExagRef.current) {
+          autoApplyExagRef.current = false;
+          if (Math.abs(settings.verticalExaggeration - built.stats.recommendedExaggeration) > 0.005) {
+            setSettings((prev) => ({
+              ...prev,
+              verticalExaggeration: built.stats.recommendedExaggeration,
+            }));
+          }
+        } else if (settings.verticalExaggeration > built.stats.maxPossibleExaggeration + 0.001) {
           setSettings((prev) => ({
             ...prev,
             verticalExaggeration: built.stats.maxPossibleExaggeration,
@@ -446,6 +457,9 @@ export function App() {
   ]);
 
   const handleSettingsChange = useCallback((patch: Partial<ModelSettings>) => {
+    if (patch.verticalExaggeration !== undefined) {
+      autoApplyExagRef.current = false;
+    }
     setSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -465,6 +479,7 @@ export function App() {
     (locked: boolean) => {
       setSettings((prev) => ({ ...prev, lockSquare: locked }));
       if (locked) {
+        autoApplyExagRef.current = true;
         const squared = makeBoundsSquare(liveBounds);
         setLiveBounds(squared);
         setCommittedBounds(squared);
@@ -475,6 +490,7 @@ export function App() {
   );
 
   const handleSelectLocation = useCallback((nextBounds: GeoBounds, label: string) => {
+    autoApplyExagRef.current = true;
     setLocationLabel(label);
     setActiveOrderId(null);
     setLiveBounds(nextBounds);
@@ -486,6 +502,7 @@ export function App() {
   const frameTracks = useCallback((targetTracks: GpxTrack[], square: boolean) => {
     const merged = mergeBounds(targetTracks.map((t) => t.bounds));
     if (!merged) return;
+    autoApplyExagRef.current = true;
     const framed = padBounds(merged, 0.2, square);
     setLiveBounds(framed);
     setCommittedBounds(framed);
@@ -682,6 +699,7 @@ export function App() {
   );
 
   const handleLoadOrder = useCallback((order: CustomerOrder) => {
+    autoApplyExagRef.current = false;
     setActiveOrderId(order.id);
     setLocationLabel(order.locationLabel);
     setWoodSpecies(order.woodSpecies);
@@ -915,6 +933,7 @@ export function App() {
             onBasemapChange={setBasemap}
             onBoundsLiveChange={setLiveBounds}
             onBoundsCommit={(committed) => {
+              autoApplyExagRef.current = true;
               setLiveBounds(committed);
               setCommittedBounds(committed);
               setPreviewQuality('fast');
