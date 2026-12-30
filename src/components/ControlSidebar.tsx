@@ -351,9 +351,9 @@ export function ControlSidebar({
                   id="slider-gpx-width"
                   type="range"
                   className="studio-slider"
-                  min={0.8}
+                  min={1.5}
                   max={5}
-                  step={0.2}
+                  step={0.1}
                   value={settings.gpxWidthMm}
                   onChange={(e) => onSettingsChange({ gpxWidthMm: Number(e.target.value) })}
                 />
