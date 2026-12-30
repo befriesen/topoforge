@@ -2,9 +2,9 @@ import type {
   DemHealStroke,
   ElevationGrid,
   GpxTrack,
-  LabelHeightfield,
   ModelSettings,
   PreviewMaterialMode,
+  VectorLabelData,
 } from '../types';
 import { buildSolidMeshRaw } from './buildSolidMesh';
 import { processTerrain } from './terrainProcessor';
@@ -16,7 +16,7 @@ export interface MeshWorkerRequest {
   settings: ModelSettings;
   materialMode: PreviewMaterialMode;
   includeStlBuffers: boolean;
-  labelField?: LabelHeightfield | null;
+  labelData?: VectorLabelData | null;
   healStrokes?: DemHealStroke[];
 }
 
@@ -28,7 +28,7 @@ self.onmessage = (event: MessageEvent<MeshWorkerRequest>) => {
     settings,
     materialMode,
     includeStlBuffers,
-    labelField,
+    labelData,
     healStrokes,
   } = event.data;
   try {
@@ -36,7 +36,7 @@ self.onmessage = (event: MessageEvent<MeshWorkerRequest>) => {
       grid,
       tracks,
       settings,
-      labelField ?? null,
+      labelData ?? null,
       healStrokes ?? []
     );
     const raw = buildSolidMeshRaw(processed, tracks, materialMode);

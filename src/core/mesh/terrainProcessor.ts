@@ -2,8 +2,9 @@ import type {
   DemHealStroke,
   ElevationGrid,
   GpxTrack,
-  LabelHeightfield,
+  LabelVectorPolygon,
   ModelSettings,
+  VectorLabelData,
 } from '../types';
 import { applyAutoDespike, applySpotHealStrokes } from './demRepair';
 import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
@@ -20,13 +21,10 @@ export interface ProcessedPlaque {
   seamMaxX: number;
   /** Flat plaque surface height in mm (baseThickness + labelPlateHeight) */
   plaqueZ: number;
-  /** Safe clamped maximum engraving depth in mm */
+  /** Safe clamped engraving depth in mm */
   engraveDepthMm: number;
-  /** High-res plaque grid dimensions */
-  cols: number;
-  rows: number;
-  /** Normalized carve depth [0..1] per plaque vertex */
-  carveMask: Float32Array;
+  /** Crisp non-overlapping vector glyph polygons centered around (0, 0) in mm */
+  polygons: LabelVectorPolygon[];
 }
 
 export interface ProcessedTerrain {
@@ -132,7 +130,7 @@ export function processTerrain(
   grid: ElevationGrid,
   tracks: GpxTrack[],
   settings: ModelSettings,
-  labelField: LabelHeightfield | null = null,
+  labelData: VectorLabelData | null = null,
   healStrokes: DemHealStroke[] = []
 ): ProcessedTerrain {
   const { cols, rows, bounds, widthMeters, heightMeters } = grid;
@@ -318,14 +316,14 @@ export function processTerrain(
   // 6. Optional bottom label plaque (centered, sized to text width + margin, 3-sided 1.8mm bevel)
   const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
   let plaque: ProcessedPlaque | null = null;
-  if (settings.labelEnabled && labelField && labelField.plaqueDepthMm > 0) {
+  if (settings.labelEnabled && labelData && labelData.plaqueDepthMm > 0) {
     const splitRow = Math.min(
       rows - 3,
-      Math.max(2, Math.floor((printDepthMm - labelField.plaqueDepthMm) / dyMm))
+      Math.max(2, Math.floor((printDepthMm - labelData.plaqueDepthMm) / dyMm))
     );
     const seamY = printDepthMm - splitRow * dyMm;
 
-    const targetW = Math.min(printWidthMm, Math.max(20, labelField.plaqueWidthMm || printWidthMm));
+    const targetW = Math.min(printWidthMm, Math.max(20, labelData.plaqueWidthMm || printWidthMm));
     let splitColLeft = 0;
     let splitColRight = cols - 1;
     if (targetW < printWidthMm - dxMm * 4) {
@@ -388,9 +386,7 @@ export function processTerrain(
       seamMaxX,
       plaqueZ,
       engraveDepthMm: safeEngraveDepth,
-      cols: labelField.cols,
-      rows: labelField.rows,
-      carveMask: labelField.carveMask,
+      polygons: labelData.polygons,
     };
   }
 

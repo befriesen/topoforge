@@ -29,7 +29,7 @@ import { parseGpxText } from './core/gpx/parseGpx';
 import { SAMPLE_RUNDLE_GPX } from './core/gpx/sampleGpx';
 import type { SolidTerrainModel } from './core/mesh/buildSolidMesh';
 import { buildTerrainInWorker } from './core/mesh/meshWorkerClient';
-import { rasterizeLabelHeightfield } from './core/mesh/labelRasterizer';
+import { buildVectorLabelData } from './core/mesh/labelVector';
 import {
   decodeDesignFromHash,
   downloadOrderConfig,
@@ -377,16 +377,16 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
-        const labelField = settings.labelEnabled
-          ? rasterizeLabelHeightfield({
+        const labelData = settings.labelEnabled
+          ? await buildVectorLabelData({
               text: settings.labelText,
               font: settings.labelFont,
               fontSizeMm: settings.labelFontSizeMm,
               printWidthMm: settings.outputSizeMm,
-              engraveDepthMm: settings.labelEngraveDepthMm,
               highRes: previewQuality === 'full',
             })
           : null;
+        if (cancelled) return;
 
         const built = await buildTerrainInWorker(
           elevationGrid,
@@ -394,7 +394,7 @@ export function App() {
           settings,
           materialMode,
           appMode === 'shop',
-          labelField,
+          labelData,
           healStrokes
         );
         if (cancelled) {
@@ -466,13 +466,12 @@ export function App() {
           elevationPref,
           settings.rotationDeg
         );
-        const prodLabelField = settings.labelEnabled
-          ? rasterizeLabelHeightfield({
+        const prodLabelData = settings.labelEnabled
+          ? await buildVectorLabelData({
               text: settings.labelText,
               font: settings.labelFont,
               fontSizeMm: settings.labelFontSizeMm,
               printWidthMm: settings.outputSizeMm,
-              engraveDepthMm: settings.labelEngraveDepthMm,
               highRes: true,
             })
           : null;
@@ -482,7 +481,7 @@ export function App() {
           settings,
           materialMode,
           true,
-          prodLabelField,
+          prodLabelData,
           healStrokes
         );
         prodBuilt.previewGeometry.dispose();

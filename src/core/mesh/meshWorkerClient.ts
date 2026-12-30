@@ -2,9 +2,9 @@ import type {
   DemHealStroke,
   ElevationGrid,
   GpxTrack,
-  LabelHeightfield,
   ModelSettings,
   PreviewMaterialMode,
+  VectorLabelData,
 } from '../types';
 import { hydrateSolidModel, type SolidMeshRawData, type SolidTerrainModel } from './buildSolidMesh';
 
@@ -30,7 +30,7 @@ export function buildTerrainInWorker(
   settings: ModelSettings,
   materialMode: PreviewMaterialMode,
   includeStlBuffers: boolean,
-  labelField: LabelHeightfield | null = null,
+  labelData: VectorLabelData | null = null,
   healStrokes: DemHealStroke[] = []
 ): Promise<SolidTerrainModel> {
   const requestId = ++seq;
@@ -63,7 +63,7 @@ export function buildTerrainInWorker(
       settings,
       materialMode,
       includeStlBuffers,
-      labelField,
+      labelData,
       healStrokes,
     });
   });

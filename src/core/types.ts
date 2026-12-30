@@ -59,16 +59,22 @@ export type GpxStyle = 'raised' | 'v-groove';
 
 export type LabelFontId = 'sans' | 'serif' | 'slab' | 'mono';
 
-/** Pre-rasterized high-resolution V-carve depth field for the bottom label plaque */
-export interface LabelHeightfield {
-  cols: number;
-  rows: number;
+/** Single clean 2D vector glyph polygon (outer CCW contour + zero or more CW counter holes) in mm */
+export interface LabelVectorPolygon {
+  /** Outer contour vertices [[x, y], ...] relative to plaque center (x=0 center, y=0 vertical center) */
+  outer: Array<[number, number]>;
+  /** Inner counter/island contours [[x, y], ...] (e.g. centers of O, A, B, R) */
+  holes: Array<Array<[number, number]>>;
+}
+
+/** True vector Bezier-derived glyph outlines for crisp, non-rasterized CNC text engraving */
+export interface VectorLabelData {
   /** Physical east-west width of the centered bottom plaque in mm (text width + margin) */
   plaqueWidthMm: number;
   /** Physical north-south height of the bottom plaque strip in mm */
   plaqueDepthMm: number;
-  /** Normalized carve depth [0..1] per cell (row 0 = north edge of plaque, row rows-1 = south edge) */
-  carveMask: Float32Array;
+  /** Cleaned, non-overlapping vector glyph polygons centered around (0, 0) in mm */
+  polygons: LabelVectorPolygon[];
 }
 
 export interface DemHealStroke {

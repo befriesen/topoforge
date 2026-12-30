@@ -17,7 +17,7 @@ import {
   LABEL_FONTS,
   MAX_LABEL_FONT_MM,
   MIN_LABEL_FONT_MM,
-} from '../core/mesh/labelRasterizer';
+} from '../core/mesh/labelVector';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { IS_STATIC_SITE } from '../core/siteMode';
 import type {
