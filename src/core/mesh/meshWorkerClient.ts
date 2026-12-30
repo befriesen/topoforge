@@ -1,4 +1,5 @@
 import type {
+  DemHealStroke,
   ElevationGrid,
   GpxTrack,
   LabelHeightfield,
@@ -29,7 +30,8 @@ export function buildTerrainInWorker(
   settings: ModelSettings,
   materialMode: PreviewMaterialMode,
   includeStlBuffers: boolean,
-  labelField: LabelHeightfield | null = null
+  labelField: LabelHeightfield | null = null,
+  healStrokes: DemHealStroke[] = []
 ): Promise<SolidTerrainModel> {
   const requestId = ++seq;
   const worker = getWorker();
@@ -62,6 +64,7 @@ export function buildTerrainInWorker(
       materialMode,
       includeStlBuffers,
       labelField,
+      healStrokes,
     });
   });
 }

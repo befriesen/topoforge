@@ -1,4 +1,11 @@
-import type { ElevationGrid, GpxTrack, LabelHeightfield, ModelSettings } from '../types';
+import type {
+  DemHealStroke,
+  ElevationGrid,
+  GpxTrack,
+  LabelHeightfield,
+  ModelSettings,
+} from '../types';
+import { applyAutoDespike, applySpotHealStrokes } from './demRepair';
 import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
 
 export interface ProcessedPlaque {
@@ -125,7 +132,8 @@ export function processTerrain(
   grid: ElevationGrid,
   tracks: GpxTrack[],
   settings: ModelSettings,
-  labelField: LabelHeightfield | null = null
+  labelField: LabelHeightfield | null = null,
+  healStrokes: DemHealStroke[] = []
 ): ProcessedTerrain {
   const { cols, rows, bounds, widthMeters, heightMeters } = grid;
   const count = cols * rows;
@@ -153,8 +161,24 @@ export function processTerrain(
   const dyMm = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
   const cellSizeMm = Math.max(dxMm, dyMm);
 
-  // 1. Smooth source DEM
-  const smoothedSource = smoothGrid(grid.data, cols, rows, Math.round(settings.smoothingPasses));
+  // 1. Optional DEM blemish repair (Auto-Despike + Spot Healing Brush) & DEM smoothing
+  let repairedSource = grid.data;
+  if (settings.autoDespike) {
+    repairedSource = applyAutoDespike(repairedSource, cols, rows);
+  }
+  if (healStrokes.length > 0) {
+    repairedSource = applySpotHealStrokes(
+      repairedSource,
+      cols,
+      rows,
+      bounds,
+      settings.rotationDeg ?? 0,
+      printWidthMm,
+      printDepthMm,
+      healStrokes
+    );
+  }
+  const smoothedSource = smoothGrid(repairedSource, cols, rows, Math.round(settings.smoothingPasses));
 
   // 2. Resample DEM into inner window (if frame is enabled) so no map area is cropped by the border
   const elev = new Float32Array(count);

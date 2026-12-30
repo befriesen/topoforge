@@ -71,6 +71,14 @@ export interface LabelHeightfield {
   carveMask: Float32Array;
 }
 
+export interface DemHealStroke {
+  id: string;
+  lat: number;
+  lon: number;
+  /** Brush radius in physical print millimeters (e.g. 2.0 - 14.0 mm) */
+  radiusMm: number;
+}
+
 export type ViewMode = 'split' | 'map' | 'preview';
 
 export type AppMode = 'customer' | 'shop';
@@ -88,6 +96,8 @@ export interface ModelSettings {
   meshResolution: number;
   /** Number of separable Gaussian smoothing passes applied to DEM (0 - 8) */
   smoothingPasses: number;
+  /** Automatic median-outlier filter to remove isolated LiDAR spikes and nodata pits */
+  autoDespike: boolean;
   /** Lock selection box aspect ratio to 1:1 square */
   lockSquare: boolean;
   /** Clockwise rotation of the map selection box in degrees (-180 to 180) */

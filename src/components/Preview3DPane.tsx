@@ -1,23 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Box, Grid3X3, Loader2, RotateCcw } from 'lucide-react';
-import type { AppMode, MeshStats, PreviewMaterialMode, PreviewQuality } from '../core/types';
+import { Bandage, Box, Grid3X3, Loader2, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { getBoundsMetrics, localMetersToGeo } from '../core/geoRotation';
+import type {
+  AppMode,
+  DemHealStroke,
+  GeoBounds,
+  MeshStats,
+  PreviewMaterialMode,
+  PreviewQuality,
+} from '../core/types';
 
 interface Preview3DPaneProps {
   geometry: THREE.BufferGeometry | null;
   stats: MeshStats | null;
+  bounds: GeoBounds;
+  rotationDeg: number;
   materialMode: PreviewMaterialMode;
   appMode: AppMode;
   maxReliefMm: number;
   shadowboxFrame: boolean;
   previewQuality: PreviewQuality;
+  autoDespike: boolean;
+  healStrokeCount: number;
   loading: boolean;
   statusMessage: string;
   error: string | null;
   visible: boolean;
   onMaterialModeChange: (mode: PreviewMaterialMode) => void;
   onPreviewQualityChange: (quality: PreviewQuality) => void;
+  onToggleAutoDespike: () => void;
+  onAddHealStroke: (stroke: DemHealStroke) => void;
+  onUndoHealStroke: () => void;
+  onClearHealStrokes: () => void;
   onRegisterSnapshotCapture: (fn: (() => string | undefined) | null) => void;
 }
 
@@ -164,22 +180,32 @@ function disposeGroup(group: THREE.Group) {
 export function Preview3DPane({
   geometry,
   stats,
+  bounds,
+  rotationDeg,
   materialMode,
   appMode,
   maxReliefMm,
   shadowboxFrame,
   previewQuality,
+  autoDespike,
+  healStrokeCount,
   loading,
   statusMessage,
   error,
   visible,
   onMaterialModeChange,
   onPreviewQualityChange,
+  onToggleAutoDespike,
+  onAddHealStroke,
+  onUndoHealStroke,
+  onClearHealStrokes,
   onRegisterSnapshotCapture,
 }: Preview3DPaneProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [showWireframe, setShowWireframe] = useState(false);
   const [showBuildPlate, setShowBuildPlate] = useState(false);
+  const [healMode, setHealMode] = useState(false);
+  const [brushRadiusMm, setBrushRadiusMm] = useState(5.0);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -188,6 +214,7 @@ export function Preview3DPane({
   const meshGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
+  const brushRingRef = useRef<THREE.Mesh | null>(null);
   const shadowboxRef = useRef<THREE.Group | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
   const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
@@ -196,6 +223,39 @@ export function Preview3DPane({
   const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const hasFramedRef = useRef(false);
   const prevShadowboxRef = useRef(shadowboxFrame);
+
+  // Refs for 3D raycast painting
+  const isPaintingRef = useRef(false);
+  const lastPaintPtRef = useRef<{ x: number; y: number } | null>(null);
+  const healStateRef = useRef({
+    healMode: false,
+    brushRadiusMm: 5.0,
+    stats,
+    bounds,
+    rotationDeg,
+    onAddHealStroke,
+  });
+  healStateRef.current = {
+    healMode: appMode === 'shop' && healMode,
+    brushRadiusMm,
+    stats,
+    bounds,
+    rotationDeg,
+    onAddHealStroke,
+  };
+
+  useEffect(() => {
+    if (appMode !== 'shop' && healMode) {
+      setHealMode(false);
+    }
+    const active = appMode === 'shop' && healMode;
+    if (controlsRef.current) {
+      controlsRef.current.enableRotate = !active;
+    }
+    if (!active && brushRingRef.current) {
+      brushRingRef.current.visible = false;
+    }
+  }, [appMode, healMode]);
 
   const fitCameraToStats = (
     currentStats: MeshStats | null,
@@ -321,8 +381,107 @@ export function Preview3DPane({
     scene.add(meshGroup);
     meshGroupRef.current = meshGroup;
 
+    // 3D circular brush ring indicator for Shop Spot Healing Brush
+    const brushRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1.0, 48),
+      new THREE.MeshBasicMaterial({
+        color: '#1b4d3e',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+        depthTest: false,
+      })
+    );
+    brushRing.visible = false;
+    brushRing.renderOrder = 20;
+    meshGroup.add(brushRing);
+    brushRingRef.current = brushRing;
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+
+    const raycastTerrain = (e: PointerEvent): THREE.Vector3 | null => {
+      const terrainMesh = terrainMeshRef.current;
+      if (!terrainMesh || !cameraRef.current || !rendererRef.current) return null;
+      const rect = rendererRef.current.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, cameraRef.current);
+      const hits = raycaster.intersectObject(terrainMesh, false);
+      if (hits.length === 0) return null;
+      return meshGroup.worldToLocal(hits[0].point.clone());
+    };
+
+    const emitStrokeAt = (localPt: THREE.Vector3) => {
+      const hs = healStateRef.current;
+      if (!hs.stats) return;
+      const { widthMeters, heightMeters } = getBoundsMetrics(hs.bounds);
+      const localXM = (localPt.x / hs.stats.printWidthMm) * widthMeters;
+      const localYM = (localPt.y / hs.stats.printDepthMm) * heightMeters;
+      const geo = localMetersToGeo(localXM, localYM, hs.bounds, hs.rotationDeg);
+      hs.onAddHealStroke({
+        id: `heal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        lat: geo.lat,
+        lon: geo.lon,
+        radiusMm: hs.brushRadiusMm,
+      });
+      lastPaintPtRef.current = { x: localPt.x, y: localPt.y };
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const hs = healStateRef.current;
+      if (!hs.healMode) {
+        brushRing.visible = false;
+        return;
+      }
+      const localPt = raycastTerrain(e);
+      if (!localPt) {
+        brushRing.visible = false;
+        return;
+      }
+      brushRing.position.set(localPt.x, localPt.y, localPt.z + 0.45);
+      brushRing.scale.set(hs.brushRadiusMm, hs.brushRadiusMm, 1);
+      brushRing.visible = true;
+
+      if (isPaintingRef.current) {
+        const prev = lastPaintPtRef.current;
+        const dist = prev ? Math.hypot(localPt.x - prev.x, localPt.y - prev.y) : Infinity;
+        if (dist >= hs.brushRadiusMm * 0.5) {
+          emitStrokeAt(localPt);
+        }
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const hs = healStateRef.current;
+      if (!hs.healMode || e.button !== 0) return;
+      const localPt = raycastTerrain(e);
+      if (!localPt) return;
+      isPaintingRef.current = true;
+      emitStrokeAt(localPt);
+    };
+
+    const onPointerUp = () => {
+      isPaintingRef.current = false;
+      lastPaintPtRef.current = null;
+    };
+
+    const onPointerLeave = () => {
+      isPaintingRef.current = false;
+      lastPaintPtRef.current = null;
+      brushRing.visible = false;
+    };
+
+    const domEl = renderer.domElement;
+    domEl.addEventListener('pointermove', onPointerMove);
+    domEl.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    domEl.addEventListener('pointerleave', onPointerLeave);
+
     onRegisterSnapshotCapture(() => {
       if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return undefined;
+      brushRing.visible = false;
       rendererRef.current.render(sceneRef.current, cameraRef.current);
       try {
         return rendererRef.current.domElement.toDataURL('image/jpeg', 0.82);
@@ -351,6 +510,10 @@ export function Preview3DPane({
     resizeObserver.observe(container);
 
     return () => {
+      domEl.removeEventListener('pointermove', onPointerMove);
+      domEl.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      domEl.removeEventListener('pointerleave', onPointerLeave);
       onRegisterSnapshotCapture(null);
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
@@ -555,15 +718,36 @@ export function Preview3DPane({
 
           <div className="floating-group">
             {appMode === 'shop' && (
-              <button
-                type="button"
-                id="toggle-wireframe"
-                className={`floating-btn ${showWireframe ? 'active' : ''}`}
-                onClick={() => setShowWireframe((v) => !v)}
-                title="Toggle STL mesh wireframe"
-              >
-                Mesh
-              </button>
+              <>
+                <button
+                  type="button"
+                  id="toggle-auto-despike"
+                  className={`floating-btn ${autoDespike ? 'active' : ''}`}
+                  onClick={onToggleAutoDespike}
+                  title="Automatically remove isolated LiDAR spikes and nodata pits"
+                >
+                  Despike
+                </button>
+                <button
+                  type="button"
+                  id="toggle-heal-brush"
+                  className={`floating-btn ${healMode ? 'active' : ''}`}
+                  onClick={() => setHealMode((v) => !v)}
+                  title="Spot Healing Brush — paint over terrain blemishes directly on 3D preview"
+                >
+                  <Bandage size={13} strokeWidth={1.6} />
+                  Heal{healStrokeCount > 0 ? ` (${healStrokeCount})` : ''}
+                </button>
+                <button
+                  type="button"
+                  id="toggle-wireframe"
+                  className={`floating-btn ${showWireframe ? 'active' : ''}`}
+                  onClick={() => setShowWireframe((v) => !v)}
+                  title="Toggle STL mesh wireframe"
+                >
+                  Mesh
+                </button>
+              </>
             )}
             {!shadowboxFrame && (
               <button
@@ -590,6 +774,53 @@ export function Preview3DPane({
         </div>
       </div>
 
+      {appMode === 'shop' && healMode && (
+        <div
+          className="hud-pill"
+          style={{
+            position: 'absolute',
+            top: 56,
+            right: 12,
+            zIndex: 500,
+            gap: 10,
+            padding: '6px 10px',
+          }}
+        >
+          <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>Brush</span>
+          <input
+            type="range"
+            className="studio-slider"
+            style={{ width: 84 }}
+            min={2}
+            max={14}
+            step={0.5}
+            value={brushRadiusMm}
+            onChange={(e) => setBrushRadiusMm(Number(e.target.value))}
+          />
+          <span style={{ fontVariantNumeric: 'tabular-nums', minWidth: 38 }}>
+            {brushRadiusMm.toFixed(1)} mm
+          </span>
+          <button
+            type="button"
+            className="floating-btn"
+            disabled={healStrokeCount === 0}
+            onClick={onUndoHealStroke}
+            title="Undo last heal stroke"
+          >
+            <Undo2 size={13} strokeWidth={1.6} />
+          </button>
+          <button
+            type="button"
+            className="floating-btn"
+            disabled={healStrokeCount === 0}
+            onClick={onClearHealStrokes}
+            title="Clear all heal strokes"
+          >
+            <Trash2 size={13} strokeWidth={1.6} />
+          </button>
+        </div>
+      )}
+
       {loading && (
         <div className="loading-pill" role="status">
           <Loader2 size={14} className="spin" />
@@ -603,7 +834,14 @@ export function Preview3DPane({
         </div>
       )}
 
-      <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
+      <div
+        ref={mountRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          cursor: appMode === 'shop' && healMode ? 'crosshair' : undefined,
+        }}
+      />
 
       {stats && (
         <div className="pane-hud-bottom">
@@ -622,7 +860,11 @@ export function Preview3DPane({
           </div>
 
           <div className="hud-pill preview-hint-pill">
-            <span>Drag: orbit · Scroll: zoom · Right-drag: pan</span>
+            <span>
+              {appMode === 'shop' && healMode
+                ? 'Click/drag: heal terrain · Scroll: zoom · Right-drag: pan'
+                : 'Drag: orbit · Scroll: zoom · Right-drag: pan'}
+            </span>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, CheckCircle2, Map as MapIcon, SlidersHorizontal, X } from 'lucide-react';
 import { ControlSidebar } from './components/ControlSidebar';
 import { ExamplePhotoModal } from './components/ExamplePhotoModal';
@@ -23,6 +23,7 @@ import {
 } from './core/api/client';
 import { compositeElevationProvider } from './core/elevation/CompositeElevationProvider';
 import { FAMOUS_PLACES, makeBoundsSquare, mergeBounds, padBounds } from './core/geo';
+import { getCircumscribedBounds, resampleRotatedGrid } from './core/geoRotation';
 import { parseGpxText } from './core/gpx/parseGpx';
 import { SAMPLE_RUNDLE_GPX } from './core/gpx/sampleGpx';
 import type { SolidTerrainModel } from './core/mesh/buildSolidMesh';
@@ -44,6 +45,7 @@ import type {
   AppMode,
   BasemapId,
   CustomerOrder,
+  DemHealStroke,
   ElevationGrid,
   ElevationSourcePreference,
   GeoBounds,
@@ -68,6 +70,7 @@ const INITIAL_SETTINGS: ModelSettings = {
   verticalExaggeration: 1.8,
   meshResolution: PRODUCTION_STL_SAMPLES,
   smoothingPasses: 0,
+  autoDespike: false,
   lockSquare: true,
   rotationDeg: 0,
   gpxStyle: 'raised',
@@ -133,7 +136,12 @@ export function App() {
   const [pendingGpxTracks, setPendingGpxTracks] = useState<GpxTrack[] | null>(null);
   const [gpxError, setGpxError] = useState<string | null>(null);
 
-  const [elevationGrid, setElevationGrid] = useState<ElevationGrid | null>(null);
+  const [paddedGrid, setPaddedGrid] = useState<{
+    grid: ElevationGrid;
+    forBounds: GeoBounds;
+    sampleRes: number;
+  } | null>(null);
+  const [healStrokes, setHealStrokes] = useState<DemHealStroke[]>([]);
   const [solidModel, setSolidModel] = useState<SolidTerrainModel | null>(null);
   const [fetchingDem, setFetchingDem] = useState(false);
   const [buildingMesh, setBuildingMesh] = useState(false);
@@ -293,7 +301,7 @@ export function App() {
         ? settings.meshResolution
         : FULL_PREVIEW_SAMPLES;
 
-  // 1. Fetch real elevation data (Auto: Canada 1m NRCan HRDEM / US 1m USGS 3DEP + 30m fallback)
+  // 1. Fetch √2-padded elevation grid ONCE per region so rotating the map is instant (zero network fetches)
   useEffect(() => {
     const controller = new AbortController();
     setFetchingDem(true);
@@ -301,15 +309,21 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
+        const circumscribed = getCircumscribedBounds(committedBounds);
+        const paddedSamples = Math.min(540, Math.ceil(activeSampleRes * 1.42));
         const grid = await compositeElevationProvider.fetchElevationGrid(
-          committedBounds,
-          activeSampleRes,
+          circumscribed,
+          paddedSamples,
           controller.signal,
           elevationPref,
-          settings.rotationDeg
+          0
         );
         if (!controller.signal.aborted) {
-          setElevationGrid(grid);
+          setPaddedGrid({
+            grid,
+            forBounds: committedBounds,
+            sampleRes: activeSampleRes,
+          });
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
@@ -320,13 +334,24 @@ export function App() {
           setFetchingDem(false);
         }
       }
-    }, 150);
+    }, 120);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [committedBounds, activeSampleRes, elevationPref, settings.rotationDeg]);
+  }, [committedBounds, activeSampleRes, elevationPref]);
+
+  // Instant in-memory rotation resampling (< 4ms) so terrain & GPX rotate together in real time
+  const elevationGrid = useMemo(() => {
+    if (!paddedGrid) return null;
+    return resampleRotatedGrid(
+      paddedGrid.grid,
+      paddedGrid.forBounds,
+      settings.rotationDeg,
+      paddedGrid.sampleRes
+    );
+  }, [paddedGrid, settings.rotationDeg]);
 
   // 2. Rebuild watertight CNC solid mesh & 3D preview off-thread in Web Worker
   useEffect(() => {
@@ -353,7 +378,8 @@ export function App() {
           settings,
           materialMode,
           appMode === 'shop',
-          labelField
+          labelField,
+          healStrokes
         );
         if (cancelled) {
           built.previewGeometry.dispose();
@@ -387,13 +413,13 @@ export function App() {
       } finally {
         if (!cancelled) setBuildingMesh(false);
       }
-    }, 25);
+    }, 16);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [elevationGrid, tracks, settings, materialMode, appMode, previewQuality]);
+  }, [elevationGrid, tracks, settings, materialMode, appMode, previewQuality, healStrokes]);
 
   useEffect(() => {
     return () => {
@@ -440,7 +466,8 @@ export function App() {
           settings,
           materialMode,
           true,
-          prodLabelField
+          prodLabelField,
+          healStrokes
         );
         prodBuilt.previewGeometry.dispose();
         modelForExport = prodBuilt;
@@ -473,6 +500,7 @@ export function App() {
     materialMode,
     locationLabel,
     activeOrderId,
+    healStrokes,
   ]);
 
   useEffect(() => {
@@ -1016,17 +1044,27 @@ export function App() {
           <Preview3DPane
             geometry={solidModel?.previewGeometry ?? null}
             stats={solidModel?.stats ?? null}
+            bounds={committedBounds}
+            rotationDeg={settings.rotationDeg}
             materialMode={materialMode}
             appMode={appMode}
             maxReliefMm={settings.maxReliefMm}
             shadowboxFrame={settings.shadowboxFrame}
             previewQuality={previewQuality}
+            autoDespike={settings.autoDespike}
+            healStrokeCount={healStrokes.length}
             loading={isLoading}
             statusMessage={statusMsg}
             error={demError}
             visible={viewMode === 'split' || viewMode === 'preview'}
             onMaterialModeChange={handleMaterialModeChange}
             onPreviewQualityChange={setPreviewQuality}
+            onToggleAutoDespike={() =>
+              handleSettingsChange({ autoDespike: !settings.autoDespike })
+            }
+            onAddHealStroke={(stroke) => setHealStrokes((prev) => [...prev, stroke])}
+            onUndoHealStroke={() => setHealStrokes((prev) => prev.slice(0, -1))}
+            onClearHealStrokes={() => setHealStrokes([])}
             onRegisterSnapshotCapture={handleRegisterSnapshotCapture}
           />
         </div>

@@ -123,6 +123,25 @@ export function getRotatedBoundingBox(bounds: GeoBounds, rotationDeg: number): G
 }
 
 /**
+ * Returns a fixed axis-aligned bounding box covering the circumscribed circle (diameter = diagonal)
+ * of `bounds`, so rotating the selection to ANY angle (-180°..+180°) can be resampled instantaneously
+ * from a single cached elevation grid with zero network fetches.
+ */
+export function getCircumscribedBounds(bounds: GeoBounds): GeoBounds {
+  const { centerLat, centerLon, metersPerDegLon, widthMeters, heightMeters } =
+    getBoundsMetrics(bounds);
+  const halfDiag = Math.hypot(widthMeters, heightMeters) * 0.51;
+  const dLat = halfDiag / METERS_PER_DEG_LAT;
+  const dLon = halfDiag / metersPerDegLon;
+  return {
+    north: Math.min(85, centerLat + dLat),
+    south: Math.max(-85, centerLat - dLat),
+    east: centerLon + dLon,
+    west: centerLon - dLon,
+  };
+}
+
+/**
  * Bilinearly resample an axis-aligned AABB elevation grid into the rotated selection's
  * local row-major grid (row 0 = rotated top edge, col 0 = rotated left edge).
  */

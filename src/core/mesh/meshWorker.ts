@@ -1,4 +1,5 @@
 import type {
+  DemHealStroke,
   ElevationGrid,
   GpxTrack,
   LabelHeightfield,
@@ -16,13 +17,28 @@ export interface MeshWorkerRequest {
   materialMode: PreviewMaterialMode;
   includeStlBuffers: boolean;
   labelField?: LabelHeightfield | null;
+  healStrokes?: DemHealStroke[];
 }
 
 self.onmessage = (event: MessageEvent<MeshWorkerRequest>) => {
-  const { requestId, grid, tracks, settings, materialMode, includeStlBuffers, labelField } =
-    event.data;
+  const {
+    requestId,
+    grid,
+    tracks,
+    settings,
+    materialMode,
+    includeStlBuffers,
+    labelField,
+    healStrokes,
+  } = event.data;
   try {
-    const processed = processTerrain(grid, tracks, settings, labelField ?? null);
+    const processed = processTerrain(
+      grid,
+      tracks,
+      settings,
+      labelField ?? null,
+      healStrokes ?? []
+    );
     const raw = buildSolidMeshRaw(processed, tracks, materialMode);
 
     // Never send STL geometry buffers back when running in customer mode
