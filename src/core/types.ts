@@ -63,6 +63,8 @@ export type LabelFontId = 'sans' | 'serif' | 'slab' | 'mono';
 export interface LabelHeightfield {
   cols: number;
   rows: number;
+  /** Physical east-west width of the centered bottom plaque in mm (text width + margin) */
+  plaqueWidthMm: number;
   /** Physical north-south height of the bottom plaque strip in mm */
   plaqueDepthMm: number;
   /** Normalized carve depth [0..1] per cell (row 0 = north edge of plaque, row rows-1 = south edge) */

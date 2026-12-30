@@ -120,45 +120,67 @@ export function rasterizeLabelHeightfield(params: {
   const { text, font, fontSizeMm, printWidthMm, engraveDepthMm, highRes } = params;
   const clampedFontMm = Math.max(MIN_LABEL_FONT_MM, Math.min(MAX_LABEL_FONT_MM, fontSizeMm));
   const plaqueDepthMm = computePlaqueDepthMm(clampedFontMm);
-
-  const cols = highRes ? 640 : 420;
-  const rows = Math.max(44, Math.round((plaqueDepthMm / printWidthMm) * cols));
-  const carveMask = new Float32Array(cols * rows);
+  const pxPerMm = highRes ? 4.8 : 3.2;
 
   const cleanText = text.trim();
   if (!cleanText || typeof document === 'undefined') {
-    return { cols, rows, plaqueDepthMm, carveMask };
+    const fallbackWidthMm = Math.min(printWidthMm, Math.max(36, Math.round(clampedFontMm * 6)));
+    const cols = Math.max(64, Math.round(fallbackWidthMm * pxPerMm));
+    const rows = Math.max(40, Math.round(plaqueDepthMm * pxPerMm));
+    return {
+      cols,
+      rows,
+      plaqueWidthMm: fallbackWidthMm,
+      plaqueDepthMm,
+      carveMask: new Float32Array(cols * rows),
+    };
   }
+
+  const fontSpec = LABEL_FONTS[font] ?? LABEL_FONTS.sans;
+  // Cap height in CSS fonts is ~0.72 of font-size, so convert physical cap height mm -> CSS px
+  let fontPx = (clampedFontMm / 0.72) * pxPerMm;
+  const sideMarginMm = Math.max(5.5, clampedFontMm * 0.75);
+  const maxTextWidthPx = (printWidthMm - sideMarginMm * 2) * pxPerMm;
+
+  // Measure text first so the plaque is only as wide as the text + margin
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  let textWidthMm = clampedFontMm * cleanText.length * 0.65;
+  if (mCtx) {
+    mCtx.font = `${fontSpec.weight} ${fontPx.toFixed(1)}px ${fontSpec.cssFamily}`;
+    const measured = mCtx.measureText(cleanText);
+    if (measured.width > maxTextWidthPx && measured.width > 1) {
+      const scale = maxTextWidthPx / measured.width;
+      const minPx = (MIN_LABEL_FONT_MM / 0.72) * pxPerMm * 0.85;
+      fontPx = Math.max(minPx, fontPx * scale);
+      mCtx.font = `${fontSpec.weight} ${fontPx.toFixed(1)}px ${fontSpec.cssFamily}`;
+      textWidthMm = Math.min(printWidthMm - sideMarginMm * 2, mCtx.measureText(cleanText).width / pxPerMm);
+    } else {
+      textWidthMm = measured.width / pxPerMm;
+    }
+  }
+
+  const plaqueWidthMm = Math.min(
+    printWidthMm,
+    Math.max(24, Math.ceil((textWidthMm + sideMarginMm * 2) * 2) / 2)
+  );
+  const cols = Math.max(80, Math.round(plaqueWidthMm * pxPerMm));
+  const rows = Math.max(40, Math.round(plaqueDepthMm * pxPerMm));
+  const carveMask = new Float32Array(cols * rows);
 
   const canvas = document.createElement('canvas');
   canvas.width = cols;
   canvas.height = rows;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    return { cols, rows, plaqueDepthMm, carveMask };
+    return { cols, rows, plaqueWidthMm, plaqueDepthMm, carveMask };
   }
 
   ctx.clearRect(0, 0, cols, rows);
-
-  const pxPerMm = cols / printWidthMm;
-  const fontSpec = LABEL_FONTS[font] ?? LABEL_FONTS.sans;
-  // Cap height in CSS fonts is ~0.72 of font-size, so convert physical cap height mm -> CSS px
-  let fontPx = (clampedFontMm / 0.72) * pxPerMm;
-  const maxTextWidthPx = (printWidthMm - 12) * pxPerMm;
-
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `${fontSpec.weight} ${fontPx.toFixed(1)}px ${fontSpec.cssFamily}`;
-
-  // Auto-fit if a long label would otherwise clip near the left/right edges
-  const measured = ctx.measureText(cleanText);
-  if (measured.width > maxTextWidthPx && measured.width > 1) {
-    const scale = maxTextWidthPx / measured.width;
-    const minPx = (MIN_LABEL_FONT_MM / 0.72) * pxPerMm * 0.85;
-    fontPx = Math.max(minPx, fontPx * scale);
-    ctx.font = `${fontSpec.weight} ${fontPx.toFixed(1)}px ${fontSpec.cssFamily}`;
-  }
 
   // Draw crisp filled glyphs + tiny stroke boost so thin serif hairlines stay >= 0.7mm wide for CNC
   ctx.lineJoin = 'round';
@@ -170,7 +192,7 @@ export function rasterizeLabelHeightfield(params: {
   const imgData = ctx.getImageData(0, 0, cols, rows).data;
   const mask = new Uint8Array(cols * rows);
 
-  // Enforce a 1.0mm flat margin around all 4 edges so the stitch seam & sidewalls stay strictly flat
+  // Enforce a 1.0mm flat margin around all 4 edges so the stitch seams & sidewalls stay strictly flat
   const marginX = Math.max(2, Math.ceil(1.0 * pxPerMm));
   const marginY = Math.max(2, Math.ceil(1.0 * pxPerMm));
 
@@ -186,11 +208,11 @@ export function rasterizeLabelHeightfield(params: {
   }
 
   if (!hasInk) {
-    return { cols, rows, plaqueDepthMm, carveMask };
+    return { cols, rows, plaqueWidthMm, plaqueDepthMm, carveMask };
   }
 
   const distPx = computeInteriorDistancePx(mask, cols, rows);
-  const mmPerPx = printWidthMm / cols;
+  const mmPerPx = plaqueWidthMm / cols;
   // 30° engraving bit (15° half-angle): tan(15°) = 0.26795 -> depth = distMm / tan(15°)
   const invTanHalfAngle = 1 / Math.tan((15 * Math.PI) / 180);
   const safeDepth = Math.max(0.2, engraveDepthMm);
@@ -203,5 +225,5 @@ export function rasterizeLabelHeightfield(params: {
     }
   }
 
-  return { cols, rows, plaqueDepthMm, carveMask };
+  return { cols, rows, plaqueWidthMm, plaqueDepthMm, carveMask };
 }

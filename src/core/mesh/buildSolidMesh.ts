@@ -124,12 +124,14 @@ export function buildSolidMeshRaw(
   const dx = cols > 1 ? printWidthMm / (cols - 1) : printWidthMm;
   const dy = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
 
-  const terrainRows = plaque ? plaque.splitRow + 1 : rows;
-  const terrainTopVertCount = terrainRows * cols;
+  const terrainTopVertCount = rows * cols;
   const pCols = plaque ? plaque.cols : 0;
   const pRows = plaque ? plaque.rows : 0;
   const plaqueVertStart = terrainTopVertCount;
   const plaqueVertCount = plaque ? pRows * pCols : 0;
+
+  const hasWestSeam = Boolean(plaque && plaque.splitColLeft > 0);
+  const hasEastSeam = Boolean(plaque && plaque.splitColRight < cols - 1);
 
   // Build CCW outer perimeter ring around the combined top surface (viewed from +Z)
   const perimeterTopIndices: number[] = [];
@@ -141,20 +143,36 @@ export function buildSolidMeshRaw(
   } else {
     // 1. North edge of terrain (east -> west)
     for (let c = cols - 1; c >= 1; c--) perimeterTopIndices.push(c);
-    // 2. West edge of terrain (north -> seam)
-    for (let r = 0; r < terrainRows; r++) perimeterTopIndices.push(r * cols);
-    // 3. West edge of plaque (seam -> south-1)
-    for (let pr = 0; pr < pRows - 1; pr++) perimeterTopIndices.push(plaqueVertStart + pr * pCols);
-    // 4. South edge of plaque (west -> east-1)
-    for (let pc = 0; pc < pCols - 1; pc++) {
+
+    // 2. West edge (+ left-of-plaque south edge if partial-width)
+    if (!hasWestSeam) {
+      for (let r = 0; r <= plaque.splitRow; r++) perimeterTopIndices.push(r * cols);
+      for (let pr = 0; pr < pRows - 1; pr++) perimeterTopIndices.push(plaqueVertStart + pr * pCols);
+    } else {
+      for (let r = 0; r < rows - 1; r++) perimeterTopIndices.push(r * cols);
+      for (let c = 0; c <= plaque.splitColLeft; c++) {
+        perimeterTopIndices.push((rows - 1) * cols + c);
+      }
+    }
+
+    // 3. South edge of plaque (west -> east)
+    const pSouthEnd = hasEastSeam ? pCols : pCols - 1;
+    for (let pc = 0; pc < pSouthEnd; pc++) {
       perimeterTopIndices.push(plaqueVertStart + (pRows - 1) * pCols + pc);
     }
-    // 5. East edge of plaque (south -> seam)
-    for (let pr = pRows - 1; pr >= 0; pr--) {
-      perimeterTopIndices.push(plaqueVertStart + pr * pCols + (pCols - 1));
+
+    // 4. Right-of-plaque south edge (if partial-width) + East edge
+    if (hasEastSeam) {
+      for (let c = plaque.splitColRight; c < cols - 1; c++) {
+        perimeterTopIndices.push((rows - 1) * cols + c);
+      }
+      for (let r = rows - 1; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
+    } else {
+      for (let pr = pRows - 1; pr >= 0; pr--) {
+        perimeterTopIndices.push(plaqueVertStart + pr * pCols + (pCols - 1));
+      }
+      for (let r = plaque.splitRow; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
     }
-    // 6. East edge of terrain (seam -> north+1)
-    for (let r = terrainRows - 1; r >= 1; r--) perimeterTopIndices.push(r * cols + (cols - 1));
   }
 
   const P = perimeterTopIndices.length;
@@ -169,8 +187,14 @@ export function buildSolidMeshRaw(
     ribbonTriCount += seg.indices.length / 3;
   }
 
-  const terrainTopTriCount = 2 * (terrainRows - 1) * (cols - 1);
-  const seamTriCount = plaque ? cols + pCols - 2 : 0;
+  const cutoutQuads = plaque
+    ? (rows - 1 - plaque.splitRow) * (plaque.splitColRight - plaque.splitColLeft)
+    : 0;
+  const terrainTopTriCount = 2 * ((rows - 1) * (cols - 1) - cutoutQuads);
+  const northSeamTris = plaque ? plaque.splitColRight - plaque.splitColLeft + (pCols - 1) : 0;
+  const westSeamTris = hasWestSeam && plaque ? rows - 1 - plaque.splitRow + (pRows - 1) : 0;
+  const eastSeamTris = hasEastSeam && plaque ? rows - 1 - plaque.splitRow + (pRows - 1) : 0;
+  const seamTriCount = northSeamTris + westSeamTris + eastSeamTris;
   const plaqueTriCount = plaque ? 2 * (pRows - 1) * (pCols - 1) : 0;
   const topTriCount = terrainTopTriCount + seamTriCount + plaqueTriCount;
   const wallTriCount = 2 * P;
@@ -184,7 +208,7 @@ export function buildSolidMeshRaw(
   const stlIndices = new Uint32Array(totalTriangles * 3);
 
   // 1. Terrain top vertices
-  for (let r = 0; r < terrainRows; r++) {
+  for (let r = 0; r < rows; r++) {
     const y = printDepthMm - r * dy;
     const rowOff = r * cols;
     for (let c = 0; c < cols; c++) {
@@ -196,10 +220,14 @@ export function buildSolidMeshRaw(
     }
   }
 
-  // 2. High-res bottom engraved label plaque vertices
+  // 2. High-res centered bottom engraved label plaque vertices
+  const pMinX = plaque ? (hasWestSeam ? plaque.seamMinX + 0.1 : 0) : 0;
+  const pMaxX = plaque ? (hasEastSeam ? plaque.seamMaxX - 0.1 : printWidthMm) : printWidthMm;
+  const pTopY = plaque ? Math.max(0.5, plaque.seamY - 0.1) : 0;
+
   if (plaque) {
-    const pDx = pCols > 1 ? printWidthMm / (pCols - 1) : printWidthMm;
-    const pTopY = Math.max(0.5, plaque.seamY - 0.12);
+    const pSpanX = Math.max(1, pMaxX - pMinX);
+    const pDx = pCols > 1 ? pSpanX / (pCols - 1) : pSpanX;
     const pDy = pRows > 1 ? pTopY / (pRows - 1) : pTopY;
     for (let pr = 0; pr < pRows; pr++) {
       const y = pr === pRows - 1 ? 0 : pTopY - pr * pDy;
@@ -208,7 +236,7 @@ export function buildSolidMeshRaw(
         const vIdx = plaqueVertStart + rowOff + pc;
         const pOff = vIdx * 3;
         const mask = plaque.carveMask[rowOff + pc];
-        stlPositions[pOff] = pc === pCols - 1 ? printWidthMm : pc * pDx;
+        stlPositions[pOff] = pc === pCols - 1 ? pMaxX : pMinX + pc * pDx;
         stlPositions[pOff + 1] = y;
         stlPositions[pOff + 2] = plaque.plaqueZ - mask * plaque.engraveDepthMm;
       }
@@ -230,11 +258,19 @@ export function buildSolidMeshRaw(
 
   let triCursor = 0;
 
-  // Terrain top surface triangles
-  for (let r = 0; r < terrainRows - 1; r++) {
+  // Terrain top surface triangles (skipping the centered bottom cutout rectangle when plaque is active)
+  for (let r = 0; r < rows - 1; r++) {
     const rowTop = r * cols;
     const rowBot = (r + 1) * cols;
     for (let c = 0; c < cols - 1; c++) {
+      if (
+        plaque &&
+        r >= plaque.splitRow &&
+        c >= plaque.splitColLeft &&
+        c < plaque.splitColRight
+      ) {
+        continue;
+      }
       const tl = rowTop + c;
       const tr = rowTop + c + 1;
       const bl = rowBot + c;
@@ -250,25 +286,74 @@ export function buildSolidMeshRaw(
     }
   }
 
-  // Monotone 2-pointer watertight seam strip between terrain bottom row and plaque top row
+  // Watertight monotone 2-pointer seam strips on North, West, and East sides of plaque
   if (plaque) {
-    const tRowOff = (terrainRows - 1) * cols;
-    let i = 0;
-    let j = 0;
-    const pDx = pCols > 1 ? printWidthMm / (pCols - 1) : printWidthMm;
-    while (i < cols - 1 || j < pCols - 1) {
+    const tRowOff = plaque.splitRow * cols;
+    const pSpanX = Math.max(1, pMaxX - pMinX);
+    const pDx = pCols > 1 ? pSpanX / (pCols - 1) : pSpanX;
+    const pDy = pRows > 1 ? pTopY / (pRows - 1) : pTopY;
+
+    // North seam strip: terrain (splitRow, splitColLeft..splitColRight) <-> plaque row 0 (0..pCols-1)
+    let ti = plaque.splitColLeft;
+    let pj = 0;
+    while (ti < plaque.splitColRight || pj < pCols - 1) {
       const advanceTerrain =
-        i < cols - 1 && (j === pCols - 1 || (i + 1) * dx <= (j + 1) * pDx);
+        ti < plaque.splitColRight &&
+        (pj === pCols - 1 || (ti + 1) * dx <= pMinX + (pj + 1) * pDx);
       if (advanceTerrain) {
-        stlIndices[triCursor++] = plaqueVertStart + j;
-        stlIndices[triCursor++] = tRowOff + i + 1;
-        stlIndices[triCursor++] = tRowOff + i;
-        i++;
+        stlIndices[triCursor++] = plaqueVertStart + pj;
+        stlIndices[triCursor++] = tRowOff + ti + 1;
+        stlIndices[triCursor++] = tRowOff + ti;
+        ti++;
       } else {
-        stlIndices[triCursor++] = plaqueVertStart + j;
-        stlIndices[triCursor++] = plaqueVertStart + j + 1;
-        stlIndices[triCursor++] = tRowOff + i;
-        j++;
+        stlIndices[triCursor++] = plaqueVertStart + pj;
+        stlIndices[triCursor++] = plaqueVertStart + pj + 1;
+        stlIndices[triCursor++] = tRowOff + ti;
+        pj++;
+      }
+    }
+
+    // West seam strip: terrain (splitRow..rows-1, splitColLeft) <-> plaque col 0 (0..pRows-1)
+    if (hasWestSeam) {
+      let tr = plaque.splitRow;
+      let pr = 0;
+      while (tr < rows - 1 || pr < pRows - 1) {
+        const nextTy = printDepthMm - (tr + 1) * dy;
+        const nextPy = pr + 1 === pRows - 1 ? 0 : pTopY - (pr + 1) * pDy;
+        const advanceTerrain = tr < rows - 1 && (pr === pRows - 1 || nextTy >= nextPy);
+        if (advanceTerrain) {
+          stlIndices[triCursor++] = tr * cols + plaque.splitColLeft;
+          stlIndices[triCursor++] = (tr + 1) * cols + plaque.splitColLeft;
+          stlIndices[triCursor++] = plaqueVertStart + pr * pCols;
+          tr++;
+        } else {
+          stlIndices[triCursor++] = tr * cols + plaque.splitColLeft;
+          stlIndices[triCursor++] = plaqueVertStart + (pr + 1) * pCols;
+          stlIndices[triCursor++] = plaqueVertStart + pr * pCols;
+          pr++;
+        }
+      }
+    }
+
+    // East seam strip: plaque col pCols-1 (0..pRows-1) <-> terrain (splitRow..rows-1, splitColRight)
+    if (hasEastSeam) {
+      let tr = plaque.splitRow;
+      let pr = 0;
+      while (tr < rows - 1 || pr < pRows - 1) {
+        const nextTy = printDepthMm - (tr + 1) * dy;
+        const nextPy = pr + 1 === pRows - 1 ? 0 : pTopY - (pr + 1) * pDy;
+        const advanceTerrain = tr < rows - 1 && (pr === pRows - 1 || nextTy >= nextPy);
+        if (advanceTerrain) {
+          stlIndices[triCursor++] = plaqueVertStart + pr * pCols + (pCols - 1);
+          stlIndices[triCursor++] = (tr + 1) * cols + plaque.splitColRight;
+          stlIndices[triCursor++] = tr * cols + plaque.splitColRight;
+          tr++;
+        } else {
+          stlIndices[triCursor++] = plaqueVertStart + pr * pCols + (pCols - 1);
+          stlIndices[triCursor++] = plaqueVertStart + (pr + 1) * pCols + (pCols - 1);
+          stlIndices[triCursor++] = tr * cols + plaque.splitColRight;
+          pr++;
+        }
       }
     }
 
@@ -432,7 +517,7 @@ function buildPreviewArrays(
     plaque,
     frameMask,
   } = terrain;
-  const terrainRows = plaque ? plaque.splitRow + 1 : rows;
+  const terrainRows = rows;
   const halfW = printWidthMm * 0.5;
   const halfD = printDepthMm * 0.5;
 

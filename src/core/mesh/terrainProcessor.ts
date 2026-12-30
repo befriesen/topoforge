@@ -2,10 +2,15 @@ import type { ElevationGrid, GpxTrack, LabelHeightfield, ModelSettings } from '.
 import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
 
 export interface ProcessedPlaque {
-  /** Terrain grid uses rows 0..splitRow (inclusive); row splitRow is flat at plaqueZ */
+  /** Terrain grid cutout: rows >= splitRow and cols in [splitColLeft, splitColRight] */
   splitRow: number;
-  /** Physical Y coordinate (mm from south edge) of the terrain/plaque seam */
+  splitColLeft: number;
+  splitColRight: number;
+  /** Physical Y coordinate (mm from south edge) of the north seam */
   seamY: number;
+  /** Physical X coordinates (mm from west edge) of the west & east seams */
+  seamMinX: number;
+  seamMaxX: number;
   /** Flat plaque surface height in mm (baseThickness + labelPlateHeight) */
   plaqueZ: number;
   /** Safe clamped maximum engraving depth in mm */
@@ -286,7 +291,7 @@ export function processTerrain(
     }
   }
 
-  // 6. Optional bottom label plaque shelf (raised or lowered out of the terrain with smooth 1.8mm bevel)
+  // 6. Optional bottom label plaque (centered, sized to text width + margin, 3-sided 1.8mm bevel)
   const maxAllowedZ = settings.baseThicknessMm + maxReliefCap;
   let plaque: ProcessedPlaque | null = null;
   if (settings.labelEnabled && labelField && labelField.plaqueDepthMm > 0) {
@@ -295,6 +300,19 @@ export function processTerrain(
       Math.max(2, Math.floor((printDepthMm - labelField.plaqueDepthMm) / dyMm))
     );
     const seamY = printDepthMm - splitRow * dyMm;
+
+    const targetW = Math.min(printWidthMm, Math.max(20, labelField.plaqueWidthMm || printWidthMm));
+    let splitColLeft = 0;
+    let splitColRight = cols - 1;
+    if (targetW < printWidthMm - dxMm * 4) {
+      const minX = (printWidthMm - targetW) * 0.5;
+      const maxX = (printWidthMm + targetW) * 0.5;
+      splitColLeft = Math.max(2, Math.min(cols - 4, Math.floor(minX / dxMm)));
+      splitColRight = Math.min(cols - 3, Math.max(splitColLeft + 2, Math.ceil(maxX / dxMm)));
+    }
+    const seamMinX = splitColLeft * dxMm;
+    const seamMaxX = splitColRight * dxMm;
+
     const plaqueZ = Math.min(
       maxAllowedZ,
       Math.max(
@@ -308,28 +326,42 @@ export function processTerrain(
     );
 
     const bevelMm = 1.8;
-    for (let r = 0; r <= splitRow; r++) {
+    for (let r = 0; r < rows; r++) {
       const py = printDepthMm - r * dyMm;
-      const distFromSeam = py - seamY;
-      if (distFromSeam <= bevelMm) {
-        const t = Math.max(0, Math.min(1, 1 - distFromSeam / bevelMm));
-        const blend = t * t * (3 - 2 * t);
-        const rowOff = r * cols;
-        for (let c = 0; c < cols; c++) {
+      const dyOut = Math.max(0, py - seamY);
+      if (dyOut > bevelMm) continue;
+      const rowOff = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const px = c * dxMm;
+        const dxOut = Math.max(seamMinX - px, px - seamMaxX, 0);
+        if (dxOut > bevelMm) continue;
+        const distOut = Math.hypot(dxOut, dyOut);
+        if (distOut <= bevelMm) {
+          const t = Math.max(0, Math.min(1, 1 - distOut / bevelMm));
+          const blend = t * t * (3 - 2 * t);
           const idx = rowOff + c;
           heightsMm[idx] = heightsMm[idx] * (1 - blend) + plaqueZ * blend;
         }
       }
     }
-    // Guarantee exact constant Z on the seam row
-    const seamOff = splitRow * cols;
-    for (let c = 0; c < cols; c++) {
-      heightsMm[seamOff + c] = plaqueZ;
+
+    // Guarantee exact constant Z on all 3 seam edges
+    const seamRowOff = splitRow * cols;
+    for (let c = splitColLeft; c <= splitColRight; c++) {
+      heightsMm[seamRowOff + c] = plaqueZ;
+    }
+    for (let r = splitRow; r < rows; r++) {
+      heightsMm[r * cols + splitColLeft] = plaqueZ;
+      heightsMm[r * cols + splitColRight] = plaqueZ;
     }
 
     plaque = {
       splitRow,
+      splitColLeft,
+      splitColRight,
       seamY,
+      seamMinX,
+      seamMaxX,
       plaqueZ,
       engraveDepthMm: safeEngraveDepth,
       cols: labelField.cols,
@@ -353,7 +385,7 @@ export function processTerrain(
           innerMaxX,
           innerMinY,
           innerMaxY,
-          plaqueMinY: plaque ? plaque.seamY + 1.8 : 0,
+          plaqueMinY: plaque && plaque.splitColLeft === 0 && plaque.splitColRight === cols - 1 ? plaque.seamY + 1.8 : 0,
           heightsMm,
           elevNorm,
           ridgeWidthMm: settings.gpxWidthMm,
@@ -376,10 +408,9 @@ export function processTerrain(
   }
 
   // Final height & relief stats (including raised GPX ribbon peaks and plaque)
-  const activeCount = plaque ? (plaque.splitRow + 1) * cols : count;
   let maxHeightMm = settings.baseThicknessMm;
   let maxTerrainOnlyMm = settings.baseThicknessMm;
-  for (let i = 0; i < activeCount; i++) {
+  for (let i = 0; i < count; i++) {
     if (heightsMm[i] > maxAllowedZ) {
       heightsMm[i] = maxAllowedZ;
     }
