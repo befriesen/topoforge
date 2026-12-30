@@ -128,7 +128,7 @@ export function App() {
   const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('neutral');
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('fast');
   const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>('auto');
-  const [basemap, setBasemap] = useState<BasemapId>('esri-topo');
+  const [basemap, setBasemap] = useState<BasemapId>('open-topo');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [mobileStep, setMobileStep] = useState<MobileStep>('map');
 
@@ -301,12 +301,18 @@ export function App() {
         ? settings.meshResolution
         : FULL_PREVIEW_SAMPLES;
 
-  // 1. Fetch √2-padded elevation grid ONCE per region so rotating the map is instant (zero network fetches)
+  // 1. Two-stage elevation fetch:
+  //    - Fast preview: always uses cached global AWS Terrarium tiles (~30m) for instant framing & rotation
+  //    - Detailed model: fetches 1m LiDAR (NRCan HRDEM / USGS 3DEP) on demand when user clicks "Generate detailed model"
+  const effectiveElevationPref: ElevationSourcePreference =
+    previewQuality === 'fast' ? 'terrarium' : elevationPref;
+
   useEffect(() => {
     const controller = new AbortController();
     setFetchingDem(true);
     setDemError(null);
 
+    const debounceMs = previewQuality === 'fast' ? 40 : 80;
     const timer = window.setTimeout(async () => {
       try {
         const circumscribed = getCircumscribedBounds(committedBounds);
@@ -315,7 +321,7 @@ export function App() {
           circumscribed,
           paddedSamples,
           controller.signal,
-          elevationPref,
+          effectiveElevationPref,
           0
         );
         if (!controller.signal.aborted) {
@@ -334,13 +340,13 @@ export function App() {
           setFetchingDem(false);
         }
       }
-    }, 120);
+    }, debounceMs);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [committedBounds, activeSampleRes, elevationPref]);
+  }, [committedBounds, activeSampleRes, effectiveElevationPref, previewQuality]);
 
   // Instant in-memory rotation resampling (< 4ms) so terrain & GPX rotate together in real time
   const elevationGrid = useMemo(() => {

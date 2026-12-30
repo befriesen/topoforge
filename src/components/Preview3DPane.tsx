@@ -681,25 +681,31 @@ export function Preview3DPane({
         </div>
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div className="floating-group" role="radiogroup" aria-label="3D preview resolution">
-            <button
-              type="button"
-              id="quality-fast"
-              className={`floating-btn ${previewQuality === 'fast' ? 'active' : ''}`}
-              onClick={() => onPreviewQualityChange('fast')}
-              title="Fast 120×120 interactive preview"
-            >
-              Fast
-            </button>
-            <button
-              type="button"
-              id="quality-full"
-              className={`floating-btn ${previewQuality === 'full' ? 'active' : ''}`}
-              onClick={() => onPreviewQualityChange('full')}
-              title="Full-resolution 350×350 detailed preview"
-            >
-              Full-Res
-            </button>
+          <div className="floating-group" aria-label="Detailed 3D model generation">
+            {previewQuality === 'fast' ? (
+              <button
+                type="button"
+                id="quality-full"
+                className="floating-btn active"
+                onClick={() => onPreviewQualityChange('full')}
+                disabled={loading}
+                title="Fetch 1m LiDAR elevation data and generate full-resolution 350×350 3D model"
+                style={{ padding: '4px 10px', fontWeight: 500 }}
+              >
+                Generate detailed model
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="quality-fast"
+                className="floating-btn active"
+                onClick={() => onPreviewQualityChange('fast')}
+                title="Detailed 1m LiDAR model active — click to switch back to fast preview"
+                style={{ padding: '4px 10px', fontWeight: 500 }}
+              >
+                Detailed model
+              </button>
+            )}
           </div>
 
           <div className="floating-group" role="radiogroup" aria-label="Preview finish">

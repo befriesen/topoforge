@@ -6,7 +6,7 @@ const TILE_SIZE = 256;
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 15;
 const MAX_TILES_PER_FETCH = 36;
-const MAX_CACHE_ENTRIES = 160;
+const MAX_CACHE_ENTRIES = 256;
 
 /**
  * Decodes AWS Mapzen Terrarium RGB-encoded elevation PNG tiles directly in the browser.
