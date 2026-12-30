@@ -3,12 +3,39 @@ services:
     build: .
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_PATH=/app/data/topoforge.db
+      - BRAND_NAME=${BRAND_NAME:-TopoForge}
+      - ETSY_DOMAIN=${ETSY_DOMAIN:-}
+      - DIRECT_DOMAIN=${DIRECT_DOMAIN:-}
+      - ADMIN_DOMAIN=${ADMIN_DOMAIN:-}
+      - DIRECT_PUBLIC_URL=${DIRECT_PUBLIC_URL:-}
+      - ADMIN_PUBLIC_URL=${ADMIN_PUBLIC_URL:-}
+      - ETSY_LISTING_URL=${ETSY_LISTING_URL:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - FIXED_PRICE_CENTS=${FIXED_PRICE_CENTS:-14500}
+      - CURRENCY=${CURRENCY:-CAD}
+      - SHIPPING_NOTE=${SHIPPING_NOTE:-Hand-carved in Canada · Ships in 5–7 business days}
+      - SHIPPING_CA_CENTS=${SHIPPING_CA_CENTS:-1500}
+      - SHIPPING_US_CENTS=${SHIPPING_US_CENTS:-2200}
+      - STRIPE_AUTOMATIC_TAX=${STRIPE_AUTOMATIC_TAX:-false}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+      - SHOP_NOTIFY_EMAIL=${SHOP_NOTIFY_EMAIL:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - NOTIFY_ON_ETSY_DESIGN=${NOTIFY_ON_ETSY_DESIGN:-false}
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-465}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
     volumes:
       - topoforge_data:/app/data
-      - topoforge_etsy:/app/dist-etsy
-      - topoforge_direct:/app/dist-direct
-      - topoforge_admin:/app/dist-admin
     expose:
       - "3000"
 
@@ -16,15 +43,17 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      - ETSY_DOMAIN=${ETSY_DOMAIN:?Set ETSY_DOMAIN (e.g. design.yourdomain.com)}
+      - DIRECT_DOMAIN=${DIRECT_DOMAIN:?Set DIRECT_DOMAIN (e.g. shop.yourdomain.com)}
+      - ADMIN_DOMAIN=${ADMIN_DOMAIN:?Set ADMIN_DOMAIN (e.g. admin.yourdomain.com)}
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - topoforge_etsy:/srv/dist-etsy:ro
-      - topoforge_direct:/srv/dist-direct:ro
-      - topoforge_admin:/srv/dist-admin:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -32,8 +61,5 @@ services:
 
 volumes:
   topoforge_data:
-  topoforge_etsy:
-  topoforge_direct:
-  topoforge_admin:
   caddy_data:
   caddy_config:

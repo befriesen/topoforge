@@ -1,0 +1,13 @@
+node_modules
+.git
+.github
+dist
+dist-single
+dist-etsy
+dist-direct
+dist-admin
+data
+.env
+*.local
+*.log
+.DS_Store

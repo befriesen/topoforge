@@ -436,32 +436,43 @@ app.post('/api/admin/orders/import', requireAdmin, (req, res) => {
   res.status(201).json({ order: record });
 });
 
-// ==================== OPTIONAL BUILT-IN STATIC SERVING BY HOSTNAME ====================
-// On Hostinger VPS, Caddy can serve dist-etsy/dist-direct/dist-admin directly OR
-// proxy everything to this Node server, which routes cleanly by Host header!
+// ==================== BUILT-IN STATIC SERVING BY HOSTNAME ====================
+// Routes each subdomain strictly to its isolated build:
+//   ETSY_DOMAIN   (e.g. design.yourdomain.com) -> dist-etsy
+//   DIRECT_DOMAIN (e.g. shop.yourdomain.com)   -> dist-direct
+//   ADMIN_DOMAIN  (e.g. admin.yourdomain.com)  -> dist-admin
 const distEtsy = path.resolve(process.cwd(), 'dist-etsy');
 const distDirect = path.resolve(process.cwd(), 'dist-direct');
 const distAdmin = path.resolve(process.cwd(), 'dist-admin');
 
-const etsyHost = (process.env.ETSY_HOST || 'design.').toLowerCase();
-const adminHost = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
+const etsyDomain = (process.env.ETSY_DOMAIN || '').trim().toLowerCase();
+const adminDomain = (process.env.ADMIN_DOMAIN || '').trim().toLowerCase();
+const etsyHostPrefix = (process.env.ETSY_HOST || 'design.').toLowerCase();
+const adminHostPrefix = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
+const isProd = process.env.NODE_ENV === 'production';
 
 function resolveDistDir(req: express.Request): string | null {
   const host = (req.hostname || '').toLowerCase();
-  if (host.startsWith(adminHost) || req.path.startsWith('/admin')) {
+  if ((adminDomain && host === adminDomain) || host.startsWith(adminHostPrefix)) {
     return fs.existsSync(distAdmin) ? distAdmin : null;
   }
-  if (host.startsWith(etsyHost) || req.path.startsWith('/etsy')) {
+  if ((etsyDomain && host === etsyDomain) || host.startsWith(etsyHostPrefix)) {
     return fs.existsSync(distEtsy) ? distEtsy : null;
+  }
+  if (!isProd) {
+    if (req.path.startsWith('/admin')) return fs.existsSync(distAdmin) ? distAdmin : null;
+    if (req.path.startsWith('/etsy')) return fs.existsSync(distEtsy) ? distEtsy : null;
   }
   return fs.existsSync(distDirect) ? distDirect : null;
 }
 
 if (fs.existsSync(distEtsy) || fs.existsSync(distDirect) || fs.existsSync(distAdmin)) {
-  // Mount explicit preview prefixes for easy single-host local testing: /etsy, /direct, /admin
-  if (fs.existsSync(distEtsy)) app.use('/etsy', express.static(distEtsy));
-  if (fs.existsSync(distDirect)) app.use('/direct', express.static(distDirect));
-  if (fs.existsSync(distAdmin)) app.use('/admin', express.static(distAdmin));
+  // Mount explicit preview prefixes ONLY in local development (never in production)
+  if (!isProd) {
+    if (fs.existsSync(distEtsy)) app.use('/etsy', express.static(distEtsy));
+    if (fs.existsSync(distDirect)) app.use('/direct', express.static(distDirect));
+    if (fs.existsSync(distAdmin)) app.use('/admin', express.static(distAdmin));
+  }
 
   // Hostname-based root serving (design.domain -> dist-etsy, admin.domain -> dist-admin, shop.domain -> dist-direct)
   app.use((req, res, next) => {
