@@ -9,6 +9,7 @@ dist-single
 dist-etsy
 dist-direct
 dist-admin
+dist-server
 data/
 .env
 *.local

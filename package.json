@@ -11,7 +11,9 @@
     "build:etsy": "VITE_SITE_MODE=etsy vite build --outDir dist-etsy",
     "build:direct": "VITE_SITE_MODE=direct vite build --outDir dist-direct",
     "build:admin": "VITE_SITE_MODE=admin vite build --outDir dist-admin",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
     "build:all": "tsc -b && npm run build:etsy && npm run build:direct && npm run build:admin",
+    "build:hostinger": "npm run build:all && npm run build:server",
     "lint": "oxlint",
     "preview": "vite preview"
   },

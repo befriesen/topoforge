@@ -51,6 +51,52 @@ const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
 const app = express();
 app.set('trust proxy', 1);
 
+// Strict per-subdomain API isolation in production (mirrors Caddyfile rules for managed Node.js hosts)
+const ETSY_DOMAIN = (process.env.ETSY_DOMAIN || '').trim().toLowerCase();
+const DIRECT_DOMAIN = (process.env.DIRECT_DOMAIN || '').trim().toLowerCase();
+const ADMIN_DOMAIN = (process.env.ADMIN_DOMAIN || '').trim().toLowerCase();
+const ETSY_HOST_PREFIX = (process.env.ETSY_HOST || 'design.').toLowerCase();
+const ADMIN_HOST_PREFIX = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+app.use((req, res, next) => {
+  if (!IS_PROD || !req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+  const host = (req.hostname || '').toLowerCase();
+  const isAdminHost = (ADMIN_DOMAIN && host === ADMIN_DOMAIN) || host.startsWith(ADMIN_HOST_PREFIX);
+  if (isAdminHost) {
+    next();
+    return;
+  }
+  const isEtsyHost = (ETSY_DOMAIN && host === ETSY_DOMAIN) || host.startsWith(ETSY_HOST_PREFIX);
+  if (isEtsyHost) {
+    const allowed =
+      req.path === '/api/designs' ||
+      req.path === '/api/etsy-config' ||
+      req.path === '/api/health';
+    if (!allowed) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    next();
+    return;
+  }
+  // Direct storefront host (or default)
+  const isDirectAllowed =
+    req.path === '/api/store-config' ||
+    req.path === '/api/checkout' ||
+    req.path === '/api/webhooks/stripe' ||
+    req.path === '/api/health' ||
+    (req.path.startsWith('/api/orders/') && req.path.endsWith('/status'));
+  if (!isDirectAllowed && (DIRECT_DOMAIN ? host === DIRECT_DOMAIN : true)) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  next();
+});
+
 // Simple in-memory IP rate limiter for public write endpoints
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 function rateLimit(maxPerMinute: number) {
