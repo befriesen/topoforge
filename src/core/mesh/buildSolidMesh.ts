@@ -504,6 +504,58 @@ function buildPreviewArrays(
   }
 
   const totalTriCount = stlIndices.length / 3;
+
+  // Smooth vertex normals for the rounded-top + filleted GPX ribbon shell
+  const ribbonNormals = new Float32Array(Math.max(0, ribbonVertTotal) * 3);
+  if (ribbonVertTotal > 0) {
+    for (let t = baseTriCount; t < totalTriCount; t++) {
+      const i0 = stlIndices[t * 3];
+      const i1 = stlIndices[t * 3 + 1];
+      const i2 = stlIndices[t * 3 + 2];
+
+      const ax = stlPositions[i0 * 3];
+      const ay = stlPositions[i0 * 3 + 1];
+      const az = stlPositions[i0 * 3 + 2];
+      const bx = stlPositions[i1 * 3];
+      const by = stlPositions[i1 * 3 + 1];
+      const bz = stlPositions[i1 * 3 + 2];
+      const cx = stlPositions[i2 * 3];
+      const cy = stlPositions[i2 * 3 + 1];
+      const cz = stlPositions[i2 * 3 + 2];
+
+      const e1x = bx - ax;
+      const e1y = by - ay;
+      const e1z = bz - az;
+      const e2x = cx - ax;
+      const e2y = cy - ay;
+      const e2z = cz - az;
+
+      const nx = e1y * e2z - e1z * e2y;
+      const ny = e1z * e2x - e1x * e2z;
+      const nz = e1x * e2y - e1y * e2x;
+
+      const r0 = (i0 - baseVertices) * 3;
+      const r1 = (i1 - baseVertices) * 3;
+      const r2 = (i2 - baseVertices) * 3;
+      ribbonNormals[r0] += nx;
+      ribbonNormals[r0 + 1] += ny;
+      ribbonNormals[r0 + 2] += nz;
+      ribbonNormals[r1] += nx;
+      ribbonNormals[r1 + 1] += ny;
+      ribbonNormals[r1 + 2] += nz;
+      ribbonNormals[r2] += nx;
+      ribbonNormals[r2 + 1] += ny;
+      ribbonNormals[r2 + 2] += nz;
+    }
+    for (let i = 0; i < ribbonVertTotal; i++) {
+      const o = i * 3;
+      const len = Math.hypot(ribbonNormals[o], ribbonNormals[o + 1], ribbonNormals[o + 2]) || 1;
+      ribbonNormals[o] /= len;
+      ribbonNormals[o + 1] /= len;
+      ribbonNormals[o + 2] /= len;
+    }
+  }
+
   const previewPositions = new Float32Array(totalTriCount * 9);
   const previewNormals = new Float32Array(totalTriCount * 9);
   const previewColors = new Float32Array(totalTriCount * 9);
@@ -598,30 +650,20 @@ function buildPreviewArrays(
         }
       }
     } else {
-      // Swept 3D GPX ridge ribbon triangles
-      const e1x = bx - ax;
-      const e1y = by - ay;
-      const e1z = bz - az;
-      const e2x = cx - ax;
-      const e2y = cy - ay;
-      const e2z = cz - az;
-      let nx = e1y * e2z - e1z * e2y;
-      let ny = e1z * e2x - e1x * e2z;
-      let nz = e1x * e2y - e1y * e2x;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nx /= len;
-      ny /= len;
-      nz /= len;
-
+      // Swept 3D GPX ridge ribbon triangles with smooth vertex normals across rounded top & fillet
       const verts = [i0, i1, i2];
       for (let v = 0; v < 3; v++) {
         const vi = verts[v];
         const rIdx = vi - baseVertices;
+        const rnOff = rIdx * 3;
+        const vnx = rIdx >= 0 ? ribbonNormals[rnOff] : 0;
+        const vny = rIdx >= 0 ? ribbonNormals[rnOff + 1] : 0;
+        const vnz = rIdx >= 0 ? ribbonNormals[rnOff + 2] : 1;
         const isCrownV = rIdx >= 0 && ribbonCrown[rIdx] === 1;
 
-        previewNormals[outBase + v * 3] = nx;
-        previewNormals[outBase + v * 3 + 1] = ny;
-        previewNormals[outBase + v * 3 + 2] = nz;
+        previewNormals[outBase + v * 3] = vnx;
+        previewNormals[outBase + v * 3 + 1] = vny;
+        previewNormals[outBase + v * 3 + 2] = vnz;
 
         if (woodPalette) {
           const [wr, wg, wb] = sampleWoodGrain(
@@ -630,16 +672,18 @@ function buildPreviewArrays(
             stlPositions[vi * 3 + 2],
             woodPalette
           );
-          const lift = isCrownV ? woodPalette.ridgeLift : 1.0;
-          previewColors[outBase + v * 3] = Math.min(1, wr * lift);
-          previewColors[outBase + v * 3 + 1] = Math.min(1, wg * lift);
-          previewColors[outBase + v * 3 + 2] = Math.min(1, wb * lift);
-        } else if (isNeutral) {
-          // Same neutral matte clay material as terrain with crisp ridge shading
           const en = rIdx >= 0 ? ribbonElev[rIdx] : 0.5;
-          const slopeFactor = 0.86 + 0.14 * Math.max(0, nz);
+          const elevShade = 0.86 + en * 0.24;
+          const lift = isCrownV ? woodPalette.ridgeLift * 0.92 : 0.98;
+          previewColors[outBase + v * 3] = Math.min(1, wr * elevShade * lift);
+          previewColors[outBase + v * 3 + 1] = Math.min(1, wg * elevShade * lift);
+          previewColors[outBase + v * 3 + 2] = Math.min(1, wb * elevShade * lift);
+        } else if (isNeutral) {
+          // Same neutral matte clay material as terrain with smooth rounded-ridge shading
+          const en = rIdx >= 0 ? ribbonElev[rIdx] : 0.5;
+          const slopeFactor = 0.86 + 0.14 * Math.max(0, vnz);
           const baseShade = (0.36 + en * 0.38) * slopeFactor;
-          const shade = Math.max(0.24, Math.min(0.84, baseShade + (isCrownV ? 0.06 : -0.02)));
+          const shade = Math.max(0.24, Math.min(0.84, baseShade + (isCrownV ? 0.05 : -0.015)));
           previewColors[outBase + v * 3] = shade;
           previewColors[outBase + v * 3 + 1] = shade * 0.995;
           previewColors[outBase + v * 3 + 2] = shade * 0.985;

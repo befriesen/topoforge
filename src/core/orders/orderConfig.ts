@@ -95,6 +95,7 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
       : [
           `  Carve Style:   Raised Ridge`,
           `  Width / Height:${order.settings.gpxWidthMm.toFixed(1)} mm wide x ${order.settings.gpxDepthMm.toFixed(1)} mm high`,
+          `  GPX Smoothing: ${order.settings.gpxSmoothing ? `${order.settings.gpxSmoothing}/10` : 'Off'}`,
           ...order.tracks.map(
             (t, i) => `  ${i + 1}. ${t.name} (${t.distanceKm.toFixed(1)} km, ${t.pointCount} pts)`
           ),
@@ -129,6 +130,7 @@ export interface SharedDesignDraft {
   gs: GpxStyle;
   gw: number;
   gd: number;
+  gsm?: number;
 }
 
 export function encodeDesignUrl(
@@ -151,6 +153,7 @@ export function encodeDesignUrl(
     gs: settings.gpxStyle,
     gw: Number(settings.gpxWidthMm.toFixed(1)),
     gd: Number(settings.gpxDepthMm.toFixed(1)),
+    gsm: settings.gpxSmoothing,
   };
   const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(draft))))
     .replace(/\+/g, '-')

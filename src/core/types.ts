@@ -80,8 +80,10 @@ export interface ModelSettings {
   gpxStyle: GpxStyle;
   /** GPX track width on the carved piece in millimeters */
   gpxWidthMm: number;
-  /** GPX raised ridge height OR V-groove carve depth in millimeters */
+  /** GPX raised ridge height in millimeters */
   gpxDepthMm: number;
+  /** GPX path smoothing strength (0 = Off, 1–10 spline & jitter smoothing) */
+  gpxSmoothing: number;
   /** Display the 135×135mm wood carving mounted inside a black gallery shadowbox frame */
   shadowboxFrame: boolean;
   /** Optional integral machined wood border (disabled by default; kept for Shop STL flexibility) */

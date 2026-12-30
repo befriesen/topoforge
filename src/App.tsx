@@ -71,6 +71,7 @@ const INITIAL_SETTINGS: ModelSettings = {
   gpxStyle: 'raised',
   gpxWidthMm: 2.0,
   gpxDepthMm: 2.0,
+  gpxSmoothing: 3,
   shadowboxFrame: true,
   frameEnabled: false,
   frameWidthMm: 9,
@@ -255,6 +256,7 @@ export function App() {
           gpxStyle: shared.gs,
           gpxWidthMm: shared.gw,
           gpxDepthMm: shared.gd,
+          ...(shared.gsm !== undefined ? { gpxSmoothing: shared.gsm } : {}),
         }));
         setFitRequestVersion((v) => v + 1);
       }

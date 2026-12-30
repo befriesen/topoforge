@@ -377,6 +377,27 @@ export function ControlSidebar({
                   onChange={(e) => onSettingsChange({ gpxDepthMm: Number(e.target.value) })}
                 />
               </div>
+
+              <div className="field-row">
+                <div className="field-label-row">
+                  <label htmlFor="slider-gpx-smoothing" className="field-label">
+                    Route smoothing
+                  </label>
+                  <span className="field-value">
+                    {settings.gpxSmoothing === 0 ? 'Off' : `${settings.gpxSmoothing}`}
+                  </span>
+                </div>
+                <input
+                  id="slider-gpx-smoothing"
+                  type="range"
+                  className="studio-slider"
+                  min={0}
+                  max={10}
+                  step={1}
+                  value={settings.gpxSmoothing}
+                  onChange={(e) => onSettingsChange({ gpxSmoothing: Number(e.target.value) })}
+                />
+              </div>
             </div>
           )}
         </div>

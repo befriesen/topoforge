@@ -286,6 +286,7 @@ export function processTerrain(
           elevNorm,
           ridgeWidthMm: settings.gpxWidthMm,
           ridgeHeightMm: settings.gpxDepthMm,
+          smoothing: settings.gpxSmoothing ?? 3,
           maxAllowedZ,
         })
       : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };
