@@ -72,7 +72,7 @@ export function isAdminAuthenticated(req: Request): boolean {
 
 export function setAdminSessionCookie(res: Response): void {
   const value = createSessionCookieValue();
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_DOMAIN);
   const parts = [
     `${COOKIE_NAME}=${encodeURIComponent(value)}`,
     'Path=/',
@@ -85,7 +85,7 @@ export function setAdminSessionCookie(res: Response): void {
 }
 
 export function clearAdminSessionCookie(res: Response): void {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.ADMIN_DOMAIN);
   const parts = [
     `${COOKIE_NAME}=`,
     'Path=/',

@@ -57,7 +57,9 @@ const DIRECT_DOMAIN = (process.env.DIRECT_DOMAIN || '').trim().toLowerCase();
 const ADMIN_DOMAIN = (process.env.ADMIN_DOMAIN || '').trim().toLowerCase();
 const ETSY_HOST_PREFIX = (process.env.ETSY_HOST || 'design.').toLowerCase();
 const ADMIN_HOST_PREFIX = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD =
+  process.env.NODE_ENV === 'production' ||
+  Boolean(ETSY_DOMAIN || DIRECT_DOMAIN || ADMIN_DOMAIN);
 
 app.use((req, res, next) => {
   if (!IS_PROD || !req.path.startsWith('/api/')) {
@@ -495,7 +497,7 @@ const etsyDomain = (process.env.ETSY_DOMAIN || '').trim().toLowerCase();
 const adminDomain = (process.env.ADMIN_DOMAIN || '').trim().toLowerCase();
 const etsyHostPrefix = (process.env.ETSY_HOST || 'design.').toLowerCase();
 const adminHostPrefix = (process.env.ADMIN_HOST || 'admin.').toLowerCase();
-const isProd = process.env.NODE_ENV === 'production';
+const isProd = IS_PROD;
 
 function resolveDistDir(req: express.Request): string | null {
   const host = (req.hostname || '').toLowerCase();
