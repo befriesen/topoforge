@@ -128,7 +128,7 @@ export function App() {
   const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('neutral');
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('fast');
   const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>('auto');
-  const [basemap, setBasemap] = useState<BasemapId>('open-topo');
+  const [basemap, setBasemap] = useState<BasemapId>('esri-topo');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [mobileStep, setMobileStep] = useState<MobileStep>('map');
 
@@ -1181,6 +1181,9 @@ export function App() {
           onDeleteOrder={(id) => void handleDeleteOrder(id)}
         />
       )}
+      <div className="app-version-badge" aria-label={`Version ${__APP_VERSION__}`}>
+        v{__APP_VERSION__}
+      </div>
     </div>
   );
 }

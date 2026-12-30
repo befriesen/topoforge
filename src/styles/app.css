@@ -979,8 +979,26 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
 }
 
 .maplibregl-ctrl-top-left {
-  top: 48px !important;
+  top: 94px !important;
   left: 4px !important;
+}
+
+.maplibregl-ctrl-top-right {
+  top: 94px !important;
+  right: 4px !important;
+}
+
+.app-version-badge {
+  position: fixed;
+  right: 10px;
+  bottom: 4px;
+  z-index: 650;
+  pointer-events: none;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  opacity: 0.78;
 }
 
 .selection-handle {
