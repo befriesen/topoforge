@@ -191,6 +191,9 @@ export function Preview3DPane({
   const shadowboxRef = useRef<THREE.Group | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
   const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const hasFramedRef = useRef(false);
   const prevShadowboxRef = useRef(shadowboxFrame);
 
@@ -262,6 +265,7 @@ export function Preview3DPane({
     // Warm gallery 3-point lighting
     const hemiLight = new THREE.HemisphereLight('#fffdf8', '#c6beb0', 0.92);
     scene.add(hemiLight);
+    hemiLightRef.current = hemiLight;
 
     const keyLight = new THREE.DirectionalLight('#fff8ec', 1.5);
     keyLight.position.set(170, 260, 150);
@@ -276,10 +280,12 @@ export function Preview3DPane({
     keyLight.shadow.camera.bottom = -d;
     keyLight.shadow.bias = -0.0004;
     scene.add(keyLight);
+    keyLightRef.current = keyLight;
 
     const rimLight = new THREE.DirectionalLight('#dce8f5', 0.55);
     rimLight.position.set(-190, 140, -160);
     scene.add(rimLight);
+    rimLightRef.current = rimLight;
 
     // Shadow-receiving floor plane
     const shadowPlane = new THREE.Mesh(
@@ -415,9 +421,26 @@ export function Preview3DPane({
     if (!geometry) return;
 
     const isWood = materialMode !== 'topo' && materialMode !== 'neutral';
+    const isNeutral = materialMode === 'neutral';
+
+    if (hemiLightRef.current && keyLightRef.current && rimLightRef.current) {
+      if (isNeutral) {
+        // Lower ambient fill + raking key light so neutral contours & ridges pop clearly
+        hemiLightRef.current.intensity = 0.46;
+        keyLightRef.current.intensity = 2.05;
+        keyLightRef.current.position.set(210, 155, 140);
+        rimLightRef.current.intensity = 0.42;
+      } else {
+        hemiLightRef.current.intensity = 0.92;
+        keyLightRef.current.intensity = 1.5;
+        keyLightRef.current.position.set(170, 260, 150);
+        rimLightRef.current.intensity = 0.55;
+      }
+    }
+
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: materialMode === 'neutral' ? 0.86 : isWood ? 0.72 : 0.78,
+      roughness: isNeutral ? 0.68 : isWood ? 0.72 : 0.78,
       metalness: 0.02,
       flatShading: false,
     });

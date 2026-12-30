@@ -385,18 +385,36 @@ function buildPreviewArrays(
       }
     } else if (isNeutral) {
       if (frameMask[i] > 0.5) {
-        r = 0.80;
-        g = 0.79;
-        b = 0.77;
+        r = 0.48;
+        g = 0.48;
+        b = 0.47;
       } else if (waterMask[i] === 1) {
-        r = 0.75;
-        g = 0.77;
-        b = 0.79;
+        r = 0.33;
+        g = 0.36;
+        b = 0.40;
       } else {
-        const shade = 0.79 + elevNorm[i] * 0.14;
+        // High-contrast matte clay ramp + local curvature (cavity/ridge) + slope contrast
+        const row = (i / cols) | 0;
+        const col = i - row * cols;
+        const rUp = row > 0 ? row - 1 : row;
+        const rDn = row < rows - 1 ? row + 1 : row;
+        const cLt = col > 0 ? col - 1 : col;
+        const cRt = col < cols - 1 ? col + 1 : col;
+        const avgNeighborZ =
+          (stlPositions[(rUp * cols + col) * 3 + 2] +
+            stlPositions[(rDn * cols + col) * 3 + 2] +
+            stlPositions[(row * cols + cLt) * 3 + 2] +
+            stlPositions[(row * cols + cRt) * 3 + 2]) *
+          0.25;
+        // Positive on ridges/peaks, negative in valleys/gullies/grooves
+        const curvature = Math.max(-1, Math.min(1, (pz - avgNeighborZ) * 2.4));
+        const nz = Math.max(0, Math.min(1, topNormals[i * 3 + 2]));
+        const slopeFactor = 0.84 + 0.16 * nz;
+        const baseShade = (0.36 + elevNorm[i] * 0.38) * slopeFactor;
+        const shade = Math.max(0.22, Math.min(0.84, baseShade + curvature * 0.13));
         r = shade;
         g = shade * 0.995;
-        b = shade * 0.98;
+        b = shade * 0.985;
       }
     } else {
       if (frameMask[i] > 0.5) {
@@ -536,9 +554,9 @@ function buildPreviewArrays(
           previewColors[outBase + v * 3 + 1] = wg * woodPalette.wallTint;
           previewColors[outBase + v * 3 + 2] = wb * woodPalette.wallTint;
         } else if (isNeutral) {
-          previewColors[outBase + v * 3] = 0.72;
-          previewColors[outBase + v * 3 + 1] = 0.71;
-          previewColors[outBase + v * 3 + 2] = 0.69;
+          previewColors[outBase + v * 3] = 0.42;
+          previewColors[outBase + v * 3 + 1] = 0.42;
+          previewColors[outBase + v * 3 + 2] = 0.41;
         } else {
           previewColors[outBase + v * 3] = 0.27;
           previewColors[outBase + v * 3 + 1] = 0.29;
