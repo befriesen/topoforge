@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import { useEffect, useRef, useState } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import { Map as MapIcon, RotateCcw, RotateCw } from 'lucide-react';
 import {
   boundsDimensionsMeters,
@@ -34,67 +34,56 @@ interface MapPaneProps {
 
 const BASEMAP_CONFIGS: Record<
   BasemapId,
-  { label: string; url: string; attribution: string; maxZoom: number }
+  { label: string; tiles: string[]; attribution: string; maxzoom: number }
 > = {
   'esri-topo': {
     label: 'Topo',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    tiles: [
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    ],
     attribution: 'Tiles © Esri',
-    maxZoom: 18,
+    maxzoom: 18,
   },
   'open-topo': {
     label: 'Contours',
-    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    tiles: [
+      'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
+      'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
+      'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+    ],
     attribution: '© OpenTopoMap (CC-BY-SA)',
-    maxZoom: 17,
+    maxzoom: 17,
   },
   'osm-street': {
     label: 'Street',
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
     attribution: '© OpenStreetMap contributors',
-    maxZoom: 19,
+    maxzoom: 19,
   },
   'esri-satellite': {
     label: 'Satellite',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    tiles: [
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    ],
     attribution: 'Imagery © Esri',
-    maxZoom: 18,
+    maxzoom: 18,
   },
 };
 
-const WORLD_OUTER_RING: L.LatLngExpression[] = [
-  [-89.9, -180],
-  [-89.9, 180],
-  [89.9, 180],
-  [89.9, -180],
+const WORLD_OUTER_RING: [number, number][] = [
+  [-180, -85],
+  [180, -85],
+  [180, 85],
+  [-180, 85],
+  [-180, -85],
 ];
 
-
-function createCornerIcon(cursor: string): L.DivIcon {
-  return L.divIcon({
-    className: 'selection-handle',
-    iconSize: [14, 14],
-    iconAnchor: [7, 7],
-    html: `<div style="width:100%;height:100%;cursor:${cursor};"></div>`,
-  });
-}
-
-function createEdgeIcon(horizontal: boolean): L.DivIcon {
-  return L.divIcon({
-    className: 'selection-handle-edge',
-    iconSize: horizontal ? [20, 8] : [8, 20],
-    iconAnchor: horizontal ? [10, 4] : [4, 10],
-    html: `<div style="width:100%;height:100%;cursor:${horizontal ? 'ns-resize' : 'ew-resize'};"></div>`,
-  });
-}
-
-function createCenterIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'selection-handle-center',
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    html: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3"/><path d="M9 5l3-3 3 3"/><path d="M15 19l-3 3-3-3"/><path d="M19 9l3 3-3 3"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>`,
-  });
+function createHandleEl(className: string, cursor: string, html = ''): HTMLDivElement {
+  const el = document.createElement('div');
+  el.className = className;
+  el.style.cursor = cursor;
+  if (html) el.innerHTML = html;
+  return el;
 }
 
 /**
@@ -130,11 +119,7 @@ function resizeRotatedBox(
 
   if (lockSquare) {
     const side =
-      sideX !== 0 && sideY !== 0
-        ? (newW + newH) * 0.5
-        : sideX !== 0
-          ? newW
-          : newH;
+      sideX !== 0 && sideY !== 0 ? (newW + newH) * 0.5 : sideX !== 0 ? newW : newH;
     if (sideX === -1) minX = maxX - side;
     else if (sideX === 1) maxX = minX + side;
     else {
@@ -163,6 +148,94 @@ function resizeRotatedBox(
   );
 }
 
+function buildSelectionGeoJson(b: GeoBounds, rot: number, labelEnabled: boolean) {
+  const [nwC, neC, seC, swC] = getRotatedBoxCorners(b, rot);
+  const ring: [number, number][] = [
+    [nwC.lon, nwC.lat],
+    [neC.lon, neC.lat],
+    [seC.lon, seC.lat],
+    [swC.lon, swC.lat],
+    [nwC.lon, nwC.lat],
+  ];
+  const hole: [number, number][] = [
+    [nwC.lon, nwC.lat],
+    [swC.lon, swC.lat],
+    [seC.lon, seC.lat],
+    [neC.lon, neC.lat],
+    [nwC.lon, nwC.lat],
+  ];
+
+  const { widthMeters, heightMeters } = getBoundsMetrics(b);
+  const hw = widthMeters * 0.5;
+  const hh = heightMeters * 0.5;
+  const stripFrac = labelEnabled ? 0.14 : 0.035;
+  const stripTopY = -hh + heightMeters * stripFrac;
+  const stripTL = localMetersToGeo(-hw, stripTopY, b, rot);
+  const stripTR = localMetersToGeo(hw, stripTopY, b, rot);
+
+  return {
+    corners: [nwC, neC, seC, swC] as const,
+    mask: {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [WORLD_OUTER_RING, hole],
+      },
+    },
+    border: {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: ring,
+      },
+    },
+    bottomStrip: {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [
+          [
+            [stripTL.lon, stripTL.lat],
+            [stripTR.lon, stripTR.lat],
+            [seC.lon, seC.lat],
+            [swC.lon, swC.lat],
+            [stripTL.lon, stripTL.lat],
+          ],
+        ],
+      },
+    },
+  };
+}
+
+function buildGpxGeoJson(tracks: GpxTrack[]) {
+  const features: Array<{
+    type: 'Feature';
+    properties: { color: string };
+    geometry: { type: 'LineString'; coordinates: [number, number][] };
+  }> = [];
+  for (const track of tracks) {
+    if (!track.visible) continue;
+    for (const seg of track.segments) {
+      if (seg.length < 2) continue;
+      features.push({
+        type: 'Feature',
+        properties: { color: track.color },
+        geometry: {
+          type: 'LineString',
+          coordinates: seg.map((p) => [p.lon, p.lat]),
+        },
+      });
+    }
+  }
+  return {
+    type: 'FeatureCollection' as const,
+    features,
+  };
+}
+
 export function MapPane({
   bounds,
   lockSquare,
@@ -178,26 +251,25 @@ export function MapPane({
   onRotationChange,
 }: MapPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
-  const maskPolygonRef = useRef<L.Polygon | null>(null);
-  const rectRef = useRef<L.Polygon | null>(null);
-  const bottomStripRef = useRef<L.Polygon | null>(null);
-  const gpxLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const mapLoadedRef = useRef(false);
+  const [tilted3D, setTilted3D] = useState(true);
+  const tilted3DRef = useRef(true);
+  tilted3DRef.current = tilted3D;
 
   const handlesRef = useRef<{
-    nw: L.Marker;
-    ne: L.Marker;
-    sw: L.Marker;
-    se: L.Marker;
-    n: L.Marker;
-    s: L.Marker;
-    e: L.Marker;
-    w: L.Marker;
-    center: L.Marker;
+    nw: maplibregl.Marker;
+    ne: maplibregl.Marker;
+    sw: maplibregl.Marker;
+    se: maplibregl.Marker;
+    n: maplibregl.Marker;
+    s: maplibregl.Marker;
+    e: maplibregl.Marker;
+    w: maplibregl.Marker;
+    center: maplibregl.Marker;
   } | null>(null);
 
-  // Latest props in refs for Leaflet drag callbacks
+  // Latest props in refs for MapLibre drag callbacks
   const boundsRef = useRef(bounds);
   boundsRef.current = bounds;
   const lockSquareRef = useRef(lockSquare);
@@ -206,190 +278,295 @@ export function MapPane({
   rotationRef.current = rotationDeg;
   const labelEnabledRef = useRef(labelEnabled);
   labelEnabledRef.current = labelEnabled;
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const basemapRef = useRef(basemap);
+  basemapRef.current = basemap;
   const callbacksRef = useRef({ onBoundsLiveChange, onBoundsCommit });
   callbacksRef.current = { onBoundsLiveChange, onBoundsCommit };
 
   const draggingRef = useRef(false);
-  const dragStartRef = useRef<{ startBounds: GeoBounds; startLatLng: L.LatLng } | null>(null);
+  const dragStartRef = useRef<{
+    startBounds: GeoBounds;
+    startLngLat: maplibregl.LngLat;
+  } | null>(null);
 
-  // Sync visual geometry of mask, rotated polygon, bottom indicator, and all 9 handles
   const syncSelectionGeometry = (b: GeoBounds, rot = rotationRef.current) => {
-    const [nwC, neC, seC, swC] = getRotatedBoxCorners(b, rot);
-    const ring: L.LatLngExpression[] = [
-      [nwC.lat, nwC.lon],
-      [neC.lat, neC.lon],
-      [seC.lat, seC.lon],
-      [swC.lat, swC.lon],
-    ];
-    maskPolygonRef.current?.setLatLngs([WORLD_OUTER_RING, [ring[3], ring[0], ring[1], ring[2]]]);
-    rectRef.current?.setLatLngs(ring);
+    const map = mapRef.current;
+    const { corners, mask, border, bottomStrip } = buildSelectionGeoJson(
+      b,
+      rot,
+      labelEnabledRef.current
+    );
+    const [nwC, neC, seC, swC] = corners;
 
-    // Highlight bottom edge (or bottom 13% strip when engraved label plaque is active)
-    const { widthMeters, heightMeters } = getBoundsMetrics(b);
-    const hw = widthMeters * 0.5;
-    const hh = heightMeters * 0.5;
-    const stripFrac = labelEnabledRef.current ? 0.14 : 0.035;
-    const stripTopY = -hh + heightMeters * stripFrac;
-    const stripTL = localMetersToGeo(-hw, stripTopY, b, rot);
-    const stripTR = localMetersToGeo(hw, stripTopY, b, rot);
-    bottomStripRef.current?.setLatLngs([
-      [stripTL.lat, stripTL.lon],
-      [stripTR.lat, stripTR.lon],
-      [seC.lat, seC.lon],
-      [swC.lat, swC.lon],
-    ]);
-    bottomStripRef.current?.setStyle({
-      fillOpacity: labelEnabledRef.current ? 0.24 : 0.42,
-    });
+    if (map && mapLoadedRef.current) {
+      (map.getSource('selection-mask') as maplibregl.GeoJSONSource | undefined)?.setData(mask);
+      (map.getSource('selection-border') as maplibregl.GeoJSONSource | undefined)?.setData(border);
+      (map.getSource('selection-bottom') as maplibregl.GeoJSONSource | undefined)?.setData(
+        bottomStrip
+      );
+      if (map.getLayer('selection-bottom-fill')) {
+        map.setPaintProperty(
+          'selection-bottom-fill',
+          'fill-opacity',
+          labelEnabledRef.current ? 0.26 : 0.44
+        );
+      }
+    }
 
     const h = handlesRef.current;
     if (!h) return;
     const midLat = (b.north + b.south) / 2;
     const midLon = (b.east + b.west) / 2;
-    h.nw.setLatLng([nwC.lat, nwC.lon]);
-    h.ne.setLatLng([neC.lat, neC.lon]);
-    h.sw.setLatLng([swC.lat, swC.lon]);
-    h.se.setLatLng([seC.lat, seC.lon]);
-    h.n.setLatLng([(nwC.lat + neC.lat) / 2, (nwC.lon + neC.lon) / 2]);
-    h.s.setLatLng([(swC.lat + seC.lat) / 2, (swC.lon + seC.lon) / 2]);
-    h.e.setLatLng([(neC.lat + seC.lat) / 2, (neC.lon + seC.lon) / 2]);
-    h.w.setLatLng([(nwC.lat + swC.lat) / 2, (nwC.lon + swC.lon) / 2]);
-    h.center.setLatLng([midLat, midLon]);
+    h.nw.setLngLat([nwC.lon, nwC.lat]);
+    h.ne.setLngLat([neC.lon, neC.lat]);
+    h.sw.setLngLat([swC.lon, swC.lat]);
+    h.se.setLngLat([seC.lon, seC.lat]);
+    h.n.setLngLat([(nwC.lon + neC.lon) / 2, (nwC.lat + neC.lat) / 2]);
+    h.s.setLngLat([(swC.lon + seC.lon) / 2, (swC.lat + seC.lat) / 2]);
+    h.e.setLngLat([(neC.lon + seC.lon) / 2, (neC.lat + seC.lat) / 2]);
+    h.w.setLngLat([(nwC.lon + swC.lon) / 2, (nwC.lat + swC.lat) / 2]);
+    h.center.setLngLat([midLon, midLat]);
   };
 
-  // Initialize Leaflet map once
+  // Initialize MapLibre GL JS 3D terrain map once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
-      zoomControl: true,
-      attributionControl: true,
-      preferCanvas: true,
-    });
-    mapRef.current = map;
-
     const initial = boundsRef.current;
-    map.fitBounds(
-      [
-        [initial.south, initial.west],
-        [initial.north, initial.east],
-      ],
-      { padding: [64, 64] }
+    const initialCfg = BASEMAP_CONFIGS[basemapRef.current];
+    const initialGeo = buildSelectionGeoJson(
+      initial,
+      rotationRef.current,
+      labelEnabledRef.current
     );
 
-    const [nw0, ne0, se0, sw0] = getRotatedBoxCorners(initial, rotationRef.current);
-    const initialRing: L.LatLngExpression[] = [
-      [nw0.lat, nw0.lon],
-      [ne0.lat, ne0.lon],
-      [se0.lat, se0.lon],
-      [sw0.lat, sw0.lon],
-    ];
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      pitch: 45,
+      bearing: 0,
+      maxPitch: 68,
+      center: [(initial.east + initial.west) / 2, (initial.north + initial.south) / 2],
+      zoom: 11.5,
+      style: {
+        version: 8,
+        sources: {
+          basemap: {
+            type: 'raster',
+            tiles: initialCfg.tiles,
+            tileSize: 256,
+            maxzoom: initialCfg.maxzoom,
+            attribution: initialCfg.attribution,
+          },
+          'terrarium-dem': {
+            type: 'raster-dem',
+            tiles: [
+              'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+            ],
+            tileSize: 256,
+            encoding: 'terrarium',
+            maxzoom: 14,
+          },
+          'selection-mask': {
+            type: 'geojson',
+            data: initialGeo.mask,
+          },
+          'selection-bottom': {
+            type: 'geojson',
+            data: initialGeo.bottomStrip,
+          },
+          'selection-border': {
+            type: 'geojson',
+            data: initialGeo.border,
+          },
+          'gpx-tracks': {
+            type: 'geojson',
+            data: buildGpxGeoJson(tracksRef.current),
+          },
+        },
+        terrain: {
+          source: 'terrarium-dem',
+          exaggeration: 1.35,
+        },
+        layers: [
+          {
+            id: 'basemap-layer',
+            type: 'raster',
+            source: 'basemap',
+          },
+          {
+            id: 'terrain-hillshade',
+            type: 'hillshade',
+            source: 'terrarium-dem',
+            paint: {
+              'hillshade-exaggeration': 0.32,
+              'hillshade-shadow-color': '#1c1917',
+              'hillshade-highlight-color': '#ffffff',
+              'hillshade-accent-color': '#57534e',
+            },
+          },
+          {
+            id: 'selection-mask-fill',
+            type: 'fill',
+            source: 'selection-mask',
+            paint: {
+              'fill-color': '#14191f',
+              'fill-opacity': 0.3,
+            },
+          },
+          {
+            id: 'selection-bottom-fill',
+            type: 'fill',
+            source: 'selection-bottom',
+            paint: {
+              'fill-color': '#1b4d3e',
+              'fill-opacity': labelEnabledRef.current ? 0.26 : 0.44,
+            },
+          },
+          {
+            id: 'selection-border-line',
+            type: 'line',
+            source: 'selection-border',
+            paint: {
+              'line-color': '#1b4d3e',
+              'line-width': 2.5,
+            },
+          },
+          {
+            id: 'gpx-casing',
+            type: 'line',
+            source: 'gpx-tracks',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#ffffff',
+              'line-width': 5.5,
+              'line-opacity': 0.9,
+            },
+          },
+          {
+            id: 'gpx-line',
+            type: 'line',
+            source: 'gpx-tracks',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': ['get', 'color'],
+              'line-width': 3.2,
+              'line-opacity': 0.96,
+            },
+          },
+        ],
+      },
+    });
 
-    // Exterior darkened mask polygon
-    const mask = L.polygon([WORLD_OUTER_RING, [initialRing[3], initialRing[0], initialRing[1], initialRing[2]]], {
-      color: 'transparent',
-      fillColor: '#14191f',
-      fillOpacity: 0.32,
-      interactive: false,
-    }).addTo(map);
-    maskPolygonRef.current = mask;
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-left');
+    mapRef.current = map;
 
-    // Bottom edge / label plaque orientation indicator
-    const bottomStrip = L.polygon(initialRing, {
-      color: 'transparent',
-      fillColor: '#1b4d3e',
-      fillOpacity: 0.24,
-      interactive: false,
-    }).addTo(map);
-    bottomStripRef.current = bottomStrip;
+    map.on('load', () => {
+      mapLoadedRef.current = true;
+      map.fitBounds(
+        [
+          [initial.west, initial.south],
+          [initial.east, initial.north],
+        ],
+        { padding: 72, pitch: 45, duration: 0 }
+      );
+      syncSelectionGeometry(boundsRef.current, rotationRef.current);
+    });
 
-    // Crisp selection polygon border
-    const rect = L.polygon(initialRing, {
-      color: '#1b4d3e',
-      weight: 2,
-      fill: false,
-      interactive: false,
-    }).addTo(map);
-    rectRef.current = rect;
-
-    // GPX overlay layer group
-    const gpxGroup = L.layerGroup().addTo(map);
-    gpxLayerGroupRef.current = gpxGroup;
-
-    // Create 9 interactive handles
+    // Create 9 interactive draggable handles
+    const [nw0, ne0, se0, sw0] = initialGeo.corners;
     const midLat = (initial.north + initial.south) / 2;
     const midLon = (initial.east + initial.west) / 2;
 
-    const nw = L.marker([nw0.lat, nw0.lon], {
+    const nw = new maplibregl.Marker({
+      element: createHandleEl('selection-handle', 'nwse-resize'),
       draggable: true,
-      icon: createCornerIcon('nwse-resize'),
-      zIndexOffset: 300,
-    }).addTo(map);
-    const ne = L.marker([ne0.lat, ne0.lon], {
+    })
+      .setLngLat([nw0.lon, nw0.lat])
+      .addTo(map);
+    const ne = new maplibregl.Marker({
+      element: createHandleEl('selection-handle', 'nesw-resize'),
       draggable: true,
-      icon: createCornerIcon('nesw-resize'),
-      zIndexOffset: 300,
-    }).addTo(map);
-    const sw = L.marker([sw0.lat, sw0.lon], {
+    })
+      .setLngLat([ne0.lon, ne0.lat])
+      .addTo(map);
+    const sw = new maplibregl.Marker({
+      element: createHandleEl('selection-handle', 'nesw-resize'),
       draggable: true,
-      icon: createCornerIcon('nesw-resize'),
-      zIndexOffset: 300,
-    }).addTo(map);
-    const se = L.marker([se0.lat, se0.lon], {
+    })
+      .setLngLat([sw0.lon, sw0.lat])
+      .addTo(map);
+    const se = new maplibregl.Marker({
+      element: createHandleEl('selection-handle', 'nwse-resize'),
       draggable: true,
-      icon: createCornerIcon('nwse-resize'),
-      zIndexOffset: 300,
-    }).addTo(map);
+    })
+      .setLngLat([se0.lon, se0.lat])
+      .addTo(map);
 
-    const n = L.marker([(nw0.lat + ne0.lat) / 2, (nw0.lon + ne0.lon) / 2], {
+    const n = new maplibregl.Marker({
+      element: createHandleEl('selection-handle-edge', 'ns-resize'),
       draggable: true,
-      icon: createEdgeIcon(true),
-      zIndexOffset: 250,
-    }).addTo(map);
-    const s = L.marker([(sw0.lat + se0.lat) / 2, (sw0.lon + se0.lon) / 2], {
+    })
+      .setLngLat([(nw0.lon + ne0.lon) / 2, (nw0.lat + ne0.lat) / 2])
+      .addTo(map);
+    const s = new maplibregl.Marker({
+      element: createHandleEl('selection-handle-edge', 'ns-resize'),
       draggable: true,
-      icon: createEdgeIcon(true),
-      zIndexOffset: 250,
-    }).addTo(map);
-    const e = L.marker([(ne0.lat + se0.lat) / 2, (ne0.lon + se0.lon) / 2], {
+    })
+      .setLngLat([(sw0.lon + se0.lon) / 2, (sw0.lat + se0.lat) / 2])
+      .addTo(map);
+    const e = new maplibregl.Marker({
+      element: createHandleEl('selection-handle-edge', 'ew-resize'),
       draggable: true,
-      icon: createEdgeIcon(false),
-      zIndexOffset: 250,
-    }).addTo(map);
-    const w = L.marker([(nw0.lat + sw0.lat) / 2, (nw0.lon + sw0.lon) / 2], {
+    })
+      .setLngLat([(ne0.lon + se0.lon) / 2, (ne0.lat + se0.lat) / 2])
+      .addTo(map);
+    const w = new maplibregl.Marker({
+      element: createHandleEl('selection-handle-edge', 'ew-resize'),
       draggable: true,
-      icon: createEdgeIcon(false),
-      zIndexOffset: 250,
-    }).addTo(map);
+    })
+      .setLngLat([(nw0.lon + sw0.lon) / 2, (nw0.lat + sw0.lat) / 2])
+      .addTo(map);
 
-    const center = L.marker([midLat, midLon], {
+    const centerEl = createHandleEl(
+      'selection-handle-center',
+      'grab',
+      `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3"/><path d="M9 5l3-3 3 3"/><path d="M15 19l-3 3-3-3"/><path d="M19 9l3 3-3 3"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>`
+    );
+    centerEl.title = 'Drag to move selection area';
+    const center = new maplibregl.Marker({
+      element: centerEl,
       draggable: true,
-      icon: createCenterIcon(),
-      zIndexOffset: 350,
-      title: 'Drag to move selection area',
-    }).addTo(map);
+    })
+      .setLngLat([midLon, midLat])
+      .addTo(map);
 
     handlesRef.current = { nw, ne, sw, se, n, s, e, w, center };
-    syncSelectionGeometry(initial, rotationRef.current);
 
     const bindHandle = (
-      marker: L.Marker,
-      computeNext: (latLng: L.LatLng, startBounds: GeoBounds, startLatLng: L.LatLng) => GeoBounds
+      marker: maplibregl.Marker,
+      computeNext: (
+        lngLat: maplibregl.LngLat,
+        startBounds: GeoBounds,
+        startLngLat: maplibregl.LngLat
+      ) => GeoBounds
     ) => {
       marker.on('dragstart', () => {
         draggingRef.current = true;
+        map.dragPan.disable();
         dragStartRef.current = {
           startBounds: { ...boundsRef.current },
-          startLatLng: marker.getLatLng(),
+          startLngLat: marker.getLngLat(),
         };
       });
 
       marker.on('drag', () => {
         if (!dragStartRef.current) return;
         const next = computeNext(
-          marker.getLatLng(),
+          marker.getLngLat(),
           dragStartRef.current.startBounds,
-          dragStartRef.current.startLatLng
+          dragStartRef.current.startLngLat
         );
         boundsRef.current = next;
         syncSelectionGeometry(next, rotationRef.current);
@@ -399,6 +576,7 @@ export function MapPane({
       marker.on('dragend', () => {
         draggingRef.current = false;
         dragStartRef.current = null;
+        map.dragPan.enable();
         callbacksRef.current.onBoundsCommit({ ...boundsRef.current });
       });
     };
@@ -431,7 +609,7 @@ export function MapPane({
       resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 0, lockSquareRef.current)
     );
 
-    // Center pan handle (preserves ground width/height in meters cleanly across latitudes)
+    // Center pan handle
     bindHandle(center, (ll, sb, startLl) => {
       const dLat = ll.lat - startLl.lat;
       const dLon = ll.lng - startLl.lng;
@@ -442,7 +620,7 @@ export function MapPane({
     });
 
     const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize({ animate: false });
+      map.resize();
     });
     resizeObserver.observe(containerRef.current);
 
@@ -450,25 +628,33 @@ export function MapPane({
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
-      tileLayerRef.current = null;
+      mapLoadedRef.current = false;
       handlesRef.current = null;
     };
   }, []);
 
-  // Switch basemap tiles
+  // Switch basemap tiles cleanly without disturbing 3D terrain or overlays
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
+    if (!map || !mapLoadedRef.current) return;
     const cfg = BASEMAP_CONFIGS[basemap];
-    const layer = L.tileLayer(cfg.url, {
+    if (map.getLayer('basemap-layer')) map.removeLayer('basemap-layer');
+    if (map.getSource('basemap')) map.removeSource('basemap');
+    map.addSource('basemap', {
+      type: 'raster',
+      tiles: cfg.tiles,
+      tileSize: 256,
+      maxzoom: cfg.maxzoom,
       attribution: cfg.attribution,
-      maxZoom: cfg.maxZoom,
-    }).addTo(map);
-    layer.bringToBack();
-    tileLayerRef.current = layer;
+    });
+    map.addLayer(
+      {
+        id: 'basemap-layer',
+        type: 'raster',
+        source: 'basemap',
+      },
+      'terrain-hillshade'
+    );
   }, [basemap]);
 
   // Sync external bounds, rotation, or label updates
@@ -481,77 +667,43 @@ export function MapPane({
   // Fit viewport smoothly on explicit search / preset / auto-frame actions
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fitRequestVersion === 0) return;
+    if (!map || !mapLoadedRef.current || fitRequestVersion === 0) return;
     map.fitBounds(
       [
-        [bounds.south, bounds.west],
-        [bounds.north, bounds.east],
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.north],
       ],
-      { padding: [64, 64], animate: true, duration: 0.55 }
+      { padding: 72, pitch: tilted3DRef.current ? 45 : 0, duration: 550 }
     );
   }, [fitRequestVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Invalidate Leaflet layout when pane becomes visible in split/map toggle
+  // Resize MapLibre when pane visibility toggles
   useEffect(() => {
     if (visible && mapRef.current) {
-      requestAnimationFrame(() => mapRef.current?.invalidateSize({ animate: false }));
+      const id = window.setTimeout(() => mapRef.current?.resize(), 50);
+      return () => window.clearTimeout(id);
     }
   }, [visible]);
 
-  // Render GPX tracks on the 2D map
+  // Render GPX tracks on the 3D terrain map
   useEffect(() => {
-    const group = gpxLayerGroupRef.current;
-    if (!group) return;
-    group.clearLayers();
-
-    for (const track of tracks) {
-      if (!track.visible) continue;
-      for (const seg of track.segments) {
-        const latLngs: L.LatLngExpression[] = seg.map((pt) => [pt.lat, pt.lon]);
-        // Crisp white casing underneath for legibility on topo & satellite tiles
-        L.polyline(latLngs, {
-          color: '#ffffff',
-          weight: 5.5,
-          opacity: 0.85,
-          lineCap: 'round',
-          lineJoin: 'round',
-          interactive: false,
-        }).addTo(group);
-
-        L.polyline(latLngs, {
-          color: track.color,
-          weight: 3.2,
-          opacity: 0.96,
-          lineCap: 'round',
-          lineJoin: 'round',
-          interactive: false,
-        }).addTo(group);
-
-        const first = seg[0];
-        const last = seg[seg.length - 1];
-        if (first) {
-          L.circleMarker([first.lat, first.lon], {
-            radius: 4.5,
-            color: '#ffffff',
-            weight: 1.5,
-            fillColor: track.color,
-            fillOpacity: 1,
-            interactive: false,
-          }).addTo(group);
-        }
-        if (last && seg.length > 1) {
-          L.circleMarker([last.lat, last.lon], {
-            radius: 4.5,
-            color: track.color,
-            weight: 2,
-            fillColor: '#ffffff',
-            fillOpacity: 1,
-            interactive: false,
-          }).addTo(group);
-        }
-      }
-    }
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    (map.getSource('gpx-tracks') as maplibregl.GeoJSONSource | undefined)?.setData(
+      buildGpxGeoJson(tracks)
+    );
   }, [tracks]);
+
+  const handleToggle3DTilt = () => {
+    const next = !tilted3D;
+    setTilted3D(next);
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({
+      pitch: next ? 45 : 0,
+      duration: 380,
+    });
+  };
 
   const dims = boundsDimensionsMeters(bounds);
   const centerLat = (bounds.north + bounds.south) / 2;
@@ -568,18 +720,32 @@ export function MapPane({
           <span>Region Selection</span>
         </div>
 
-        <div className="floating-group" role="radiogroup" aria-label="Basemap style">
-          {(Object.keys(BASEMAP_CONFIGS) as BasemapId[]).map((id) => (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="floating-group" aria-label="Map camera tilt">
             <button
-              key={id}
               type="button"
-              id={`basemap-${id}`}
-              className={`floating-btn ${basemap === id ? 'active' : ''}`}
-              onClick={() => onBasemapChange(id)}
+              id="toggle-map-tilt"
+              className={`floating-btn ${tilted3D ? 'active' : ''}`}
+              onClick={handleToggle3DTilt}
+              title={tilted3D ? 'Switch to top-down 2D view' : 'Switch to angled 3D terrain view'}
             >
-              {BASEMAP_CONFIGS[id].label}
+              {tilted3D ? '3D Tilt' : '2D Flat'}
             </button>
-          ))}
+          </div>
+
+          <div className="floating-group" role="radiogroup" aria-label="Basemap style">
+            {(Object.keys(BASEMAP_CONFIGS) as BasemapId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                id={`basemap-${id}`}
+                className={`floating-btn ${basemap === id ? 'active' : ''}`}
+                onClick={() => onBasemapChange(id)}
+              >
+                {BASEMAP_CONFIGS[id].label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
