@@ -208,6 +208,8 @@ export interface CustomerOrder {
   settings: ModelSettings;
   /** Full GPX track data so Admin Mode can regenerate the exact production STL on demand */
   tracks: GpxTrack[];
+  /** Optional Spot Healing Brush touchup strokes painted on the Detailed Model screen */
+  healStrokes?: DemHealStroke[];
   /** Captured 3D WebGL preview snapshot data URL */
   previewDataUrl?: string;
   stripeSessionId?: string;

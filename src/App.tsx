@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, CheckCircle2, Map as MapIcon, SlidersHorizontal, X } from 'lucide-react';
 import { ControlSidebar } from './components/ControlSidebar';
+import { DetailedModelView } from './components/DetailedModelView';
 import { ExamplePhotoModal } from './components/ExamplePhotoModal';
 import { HeaderBar } from './components/HeaderBar';
 import { MapPane } from './components/MapPane';
@@ -164,6 +165,7 @@ export function App() {
   );
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [detailedViewOpen, setDetailedViewOpen] = useState(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [exampleModalOpen, setExampleModalOpen] = useState(false);
   const [ordersDrawerOpen, setOrdersDrawerOpen] = useState(false);
@@ -175,6 +177,7 @@ export function App() {
 
   const prevGeoRef = useRef<SolidTerrainModel['previewGeometry'] | null>(null);
   const snapshotCaptureRef = useRef<(() => string | undefined) | null>(null);
+  const detailedSnapshotRef = useRef<(() => string | undefined) | null>(null);
   /** Auto-targets 13mm relief (min 1.0x or closest possible) whenever a new map area loads */
   const autoApplyExagRef = useRef<boolean>(true);
 
@@ -293,6 +296,13 @@ export function App() {
   const handleRegisterSnapshotCapture = useCallback((fn: (() => string | undefined) | null) => {
     snapshotCaptureRef.current = fn;
   }, []);
+
+  const handleRegisterDetailedSnapshotCapture = useCallback(
+    (fn: (() => string | undefined) | null) => {
+      detailedSnapshotRef.current = fn;
+    },
+    []
+  );
 
   const activeSampleRes =
     previewQuality === 'fast'
@@ -675,13 +685,25 @@ export function App() {
     setTracks((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const handleOpenDetailedView = useCallback(() => {
+    setPreviewQuality('full');
+    setDetailedViewOpen(true);
+  }, []);
+
+  const handleCloseDetailedView = useCallback(() => {
+    setDetailedViewOpen(false);
+    setPreviewQuality('fast');
+  }, []);
+
   const handleOpenOrderModal = useCallback(() => {
-    const snap = snapshotCaptureRef.current?.();
+    const snap =
+      (detailedViewOpen ? detailedSnapshotRef.current?.() : undefined) ??
+      snapshotCaptureRef.current?.();
     setPendingSnapshot(snap);
     setSubmittedOrder(null);
     setSubmitError(null);
     setOrderModalOpen(true);
-  }, []);
+  }, [detailedViewOpen]);
 
   const handleSubmitOrder = useCallback(
     async (payload: {
@@ -695,6 +717,7 @@ export function App() {
       setSubmittingOrder(true);
       setSubmitError(null);
       const visibleTracks = tracks.filter((t) => t.visible);
+      const savedHealStrokes = healStrokes.length > 0 ? healStrokes : undefined;
 
       try {
         if (IS_ETSY_SITE) {
@@ -708,6 +731,7 @@ export function App() {
             bounds: { ...committedBounds },
             settings: { ...settings },
             tracks: visibleTracks,
+            healStrokes: savedHealStrokes,
             previewDataUrl: pendingSnapshot,
           });
           setSubmittedOrder({
@@ -724,6 +748,7 @@ export function App() {
             bounds: { ...committedBounds },
             settings: { ...settings },
             tracks: visibleTracks,
+            healStrokes: savedHealStrokes,
             previewDataUrl: pendingSnapshot,
           });
           return;
@@ -742,6 +767,7 @@ export function App() {
             bounds: { ...committedBounds },
             settings: { ...settings },
             tracks: visibleTracks,
+            healStrokes: savedHealStrokes,
             previewDataUrl: pendingSnapshot,
           });
 
@@ -767,6 +793,7 @@ export function App() {
             bounds: { ...committedBounds },
             settings: { ...settings },
             tracks: visibleTracks,
+            healStrokes: savedHealStrokes,
             previewDataUrl: pendingSnapshot,
           });
           return;
@@ -788,6 +815,7 @@ export function App() {
           bounds: { ...committedBounds },
           settings: { ...settings },
           tracks: visibleTracks,
+          healStrokes: savedHealStrokes,
           previewDataUrl: pendingSnapshot,
         };
         const updated = orderStore.saveOrder(order);
@@ -800,7 +828,7 @@ export function App() {
         setSubmittingOrder(false);
       }
     },
-    [woodSpecies, locationLabel, committedBounds, settings, tracks, pendingSnapshot]
+    [woodSpecies, locationLabel, committedBounds, settings, tracks, healStrokes, pendingSnapshot]
   );
 
   const handleLoadOrder = useCallback((order: CustomerOrder) => {
@@ -811,6 +839,7 @@ export function App() {
     setMaterialMode(order.woodSpecies);
     setSettings({ ...order.settings });
     setTracks(order.tracks);
+    setHealStrokes(order.healStrokes ?? []);
     setLiveBounds({ ...order.bounds });
     setCommittedBounds({ ...order.bounds });
     setPreviewQuality('full');
@@ -922,7 +951,7 @@ export function App() {
         onSelectLocation={handleSelectLocation}
         onOpenExamplePhoto={() => setExampleModalOpen(true)}
         onCopyShareLink={handleCopyShareLink}
-        onOpenOrderModal={handleOpenOrderModal}
+        onOpenOrderModal={handleOpenDetailedView}
         onOpenOrdersDrawer={() => {
           setOrdersDrawerOpen(true);
           if (IS_ADMIN_SITE) void refreshAdminOrders();
@@ -934,9 +963,9 @@ export function App() {
       {IS_ETSY_SITE && showEtsyGuide && (
         <div className="return-banner" style={{ background: '#f7f5ef', color: 'var(--text-secondary)' }}>
           <span>
-            <strong>How it works:</strong> 1. Frame your peak or upload a GPX route → 2. Choose wood
-            &amp; shadowbox frame → 3. Click <strong>Get Etsy Code</strong> and paste your{' '}
-            <code>TF-XXXX</code> code into Etsy Personalization.
+            <strong>How it works:</strong> 1. Frame your peak or upload a GPX route → 2. Click{' '}
+            <strong>Generate detailed model</strong> to inspect high-res terrain &amp; touchups → 3.
+            Save your <code>TF-XXXX</code> code and paste it into Etsy Personalization.
           </span>
           <button
             type="button"
@@ -1023,7 +1052,7 @@ export function App() {
           onLoadSampleGpx={handleLoadSampleGpx}
           onToggleTrackVisibility={handleToggleTrackVisibility}
           onRemoveTrack={handleRemoveTrack}
-          onOpenOrderModal={handleOpenOrderModal}
+          onOpenOrderModal={handleOpenDetailedView}
           onDownloadStl={() => void handleDownloadStl()}
         />
 
@@ -1059,10 +1088,11 @@ export function App() {
             previewQuality={previewQuality}
             autoDespike={settings.autoDespike}
             healStrokeCount={healStrokes.length}
+            allowTouchup={appMode === 'shop'}
             loading={isLoading}
             statusMessage={statusMsg}
             error={demError}
-            visible={viewMode === 'split' || viewMode === 'preview'}
+            visible={!detailedViewOpen && (viewMode === 'split' || viewMode === 'preview')}
             onMaterialModeChange={handleMaterialModeChange}
             onPreviewQualityChange={setPreviewQuality}
             onToggleAutoDespike={() =>
@@ -1075,6 +1105,34 @@ export function App() {
           />
         </div>
       </main>
+
+      <DetailedModelView
+        open={detailedViewOpen}
+        locationLabel={locationLabel}
+        appMode={appMode}
+        geometry={solidModel?.previewGeometry ?? null}
+        stats={solidModel?.stats ?? null}
+        bounds={committedBounds}
+        settings={settings}
+        tracks={tracks}
+        woodSpecies={woodSpecies}
+        materialMode={materialMode}
+        storeConfig={storeConfig}
+        healStrokeCount={healStrokes.length}
+        loading={isLoading}
+        statusMessage={statusMsg}
+        error={demError}
+        onBackToMap={handleCloseDetailedView}
+        onSettingsChange={handleSettingsChange}
+        onWoodSpeciesChange={handleWoodSpeciesChange}
+        onMaterialModeChange={handleMaterialModeChange}
+        onAddHealStroke={(stroke) => setHealStrokes((prev) => [...prev, stroke])}
+        onUndoHealStroke={() => setHealStrokes((prev) => prev.slice(0, -1))}
+        onClearHealStrokes={() => setHealStrokes([])}
+        onOpenOrderModal={handleOpenOrderModal}
+        onDownloadStl={() => void handleDownloadStl()}
+        onRegisterSnapshotCapture={handleRegisterDetailedSnapshotCapture}
+      />
 
       <OrderModal
         open={orderModalOpen}

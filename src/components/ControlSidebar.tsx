@@ -3,15 +3,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CreditCard,
   Crosshair,
   Download,
   Eye,
   EyeOff,
   Maximize2,
-  Send,
   Square,
-  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -22,7 +19,7 @@ import {
   MIN_LABEL_FONT_MM,
 } from '../core/mesh/labelRasterizer';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
-import { IS_DIRECT_SITE, IS_ETSY_SITE, IS_STATIC_SITE } from '../core/siteMode';
+import { IS_STATIC_SITE } from '../core/siteMode';
 import type {
   AppMode,
   ElevationSourcePreference,
@@ -945,41 +942,38 @@ export function ControlSidebar({
         {appMode === 'customer' ? (
           <button
             type="button"
-            id="sidebar-submit-order-btn"
+            id="sidebar-generate-detailed-btn"
             className="primary-btn"
             style={{ width: '100%' }}
             disabled={!canAct}
             onClick={onOpenOrderModal}
           >
-            {IS_ETSY_SITE ? (
-              <>
-                <Tag size={15} strokeWidth={1.6} />
-                <span>Save design for Etsy</span>
-              </>
-            ) : IS_DIRECT_SITE ? (
-              <>
-                <CreditCard size={15} strokeWidth={1.6} />
-                <span>Order &amp; pay</span>
-              </>
-            ) : (
-              <>
-                <Send size={15} strokeWidth={1.6} />
-                <span>Submit custom order</span>
-              </>
-            )}
+            <span>Generate detailed model</span>
           </button>
         ) : (
-          <button
-            type="button"
-            id="sidebar-download-stl-btn"
-            className="primary-btn"
-            style={{ width: '100%' }}
-            disabled={!canAct}
-            onClick={onDownloadStl}
-          >
-            <Download size={15} strokeWidth={1.6} />
-            <span>Export binary STL</span>
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <button
+              type="button"
+              id="sidebar-generate-detailed-btn"
+              className="secondary-btn"
+              style={{ width: '100%' }}
+              disabled={!canAct}
+              onClick={onOpenOrderModal}
+            >
+              <span>Generate detailed model</span>
+            </button>
+            <button
+              type="button"
+              id="sidebar-download-stl-btn"
+              className="primary-btn"
+              style={{ width: '100%' }}
+              disabled={!canAct}
+              onClick={onDownloadStl}
+            >
+              <Download size={15} strokeWidth={1.6} />
+              <span>Export binary STL</span>
+            </button>
+          </div>
         )}
       </div>
     </aside>

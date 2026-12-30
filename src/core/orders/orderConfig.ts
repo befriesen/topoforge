@@ -55,6 +55,7 @@ export function parseOrderConfigText(text: string): CustomerOrder {
     bounds: candidate.bounds,
     settings: candidate.settings,
     tracks: Array.isArray(candidate.tracks) ? candidate.tracks : [],
+    healStrokes: Array.isArray(candidate.healStrokes) ? candidate.healStrokes : undefined,
     previewDataUrl: candidate.previewDataUrl,
   };
 }
@@ -87,6 +88,8 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
     `  Exaggeration:  ${order.settings.verticalExaggeration.toFixed(2)}x`,
     ...(scaleDenominator ? [`  Map Scale:     1:${scaleDenominator.toLocaleString()}`] : []),
     `  DEM Smoothing: ${order.settings.smoothingPasses}x`,
+    `  Auto-Despike:  ${order.settings.autoDespike ? 'Yes' : 'No'}`,
+    `  Spot Heals:    ${order.healStrokes?.length ?? 0} brush stroke(s)`,
     `  Water Flatten: ${order.settings.flattenWater ? `Yes (${order.settings.waterLevelM}m, ${order.settings.waterDropMm}mm step)` : 'No'}`,
     ``,
     `GPX TRACKS (${order.tracks.length})`,

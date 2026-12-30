@@ -1,0 +1,572 @@
+import { useState } from 'react';
+import type * as THREE from 'three';
+import {
+  ArrowLeft,
+  Bandage,
+  CreditCard,
+  Download,
+  Send,
+  Tag,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
+import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import type {
+  AppMode,
+  DemHealStroke,
+  GeoBounds,
+  GpxTrack,
+  MeshStats,
+  ModelSettings,
+  PreviewMaterialMode,
+  StoreConfig,
+  WoodSpeciesId,
+} from '../core/types';
+import { Preview3DPane } from './Preview3DPane';
+
+interface DetailedModelViewProps {
+  open: boolean;
+  locationLabel: string;
+  appMode: AppMode;
+  geometry: THREE.BufferGeometry | null;
+  stats: MeshStats | null;
+  bounds: GeoBounds;
+  settings: ModelSettings;
+  tracks: GpxTrack[];
+  woodSpecies: WoodSpeciesId;
+  materialMode: PreviewMaterialMode;
+  storeConfig: StoreConfig | null;
+  healStrokeCount: number;
+  loading: boolean;
+  statusMessage: string;
+  error: string | null;
+  onBackToMap: () => void;
+  onSettingsChange: (patch: Partial<ModelSettings>) => void;
+  onWoodSpeciesChange: (species: WoodSpeciesId) => void;
+  onMaterialModeChange: (mode: PreviewMaterialMode) => void;
+  onAddHealStroke: (stroke: DemHealStroke) => void;
+  onUndoHealStroke: () => void;
+  onClearHealStrokes: () => void;
+  onOpenOrderModal: () => void;
+  onDownloadStl: () => void;
+  onRegisterSnapshotCapture: (fn: (() => string | undefined) | null) => void;
+}
+
+const WOOD_LIST: Array<{ id: WoodSpeciesId; swatch: string; label: string }> = [
+  { id: 'walnut', swatch: '#593d2b', label: 'Walnut' },
+  { id: 'maple', swatch: '#dcc49e', label: 'Maple' },
+  { id: 'cherry', swatch: '#a66242', label: 'Cherry' },
+  { id: 'oak', swatch: '#bda074', label: 'Oak' },
+];
+
+export function DetailedModelView({
+  open,
+  locationLabel,
+  appMode,
+  geometry,
+  stats,
+  bounds,
+  settings,
+  tracks,
+  woodSpecies,
+  materialMode,
+  storeConfig,
+  healStrokeCount,
+  loading,
+  statusMessage,
+  error,
+  onBackToMap,
+  onSettingsChange,
+  onWoodSpeciesChange,
+  onMaterialModeChange,
+  onAddHealStroke,
+  onUndoHealStroke,
+  onClearHealStrokes,
+  onOpenOrderModal,
+  onDownloadStl,
+  onRegisterSnapshotCapture,
+}: DetailedModelViewProps) {
+  const [healMode, setHealMode] = useState(false);
+  const [brushRadiusMm, setBrushRadiusMm] = useState(5.0);
+
+  if (!open) return null;
+
+  const canSubmit = Boolean(geometry && !loading);
+  const visibleTracks = tracks.filter((t) => t.visible);
+
+  const renderPrimaryCta = (fullWidth = false) => {
+    if (appMode === 'shop') {
+      return (
+        <button
+          type="button"
+          id={fullWidth ? 'detailed-export-stl-footer' : 'detailed-export-stl-header'}
+          className="primary-btn"
+          style={fullWidth ? { width: '100%' } : undefined}
+          disabled={!canSubmit}
+          onClick={onDownloadStl}
+        >
+          <Download size={15} strokeWidth={1.6} />
+          <span>Export binary STL</span>
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        id={fullWidth ? 'detailed-submit-order-footer' : 'detailed-submit-order-header'}
+        className="primary-btn"
+        style={fullWidth ? { width: '100%' } : undefined}
+        disabled={!canSubmit}
+        onClick={onOpenOrderModal}
+      >
+        {IS_ETSY_SITE ? (
+          <>
+            <Tag size={15} strokeWidth={1.6} />
+            <span>Save design for Etsy</span>
+          </>
+        ) : IS_DIRECT_SITE ? (
+          <>
+            <CreditCard size={15} strokeWidth={1.6} />
+            <span>Order &amp; pay</span>
+            {!fullWidth && storeConfig && (
+              <span className="btn-size-badge">
+                ${Math.round(storeConfig.fixedPriceCents / 100)} {storeConfig.currency}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <Send size={15} strokeWidth={1.6} />
+            <span>Submit custom order</span>
+          </>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="detailed-screen" role="dialog" aria-modal="true" aria-label="Detailed 3D Model Preview and Touchups">
+      <header className="detailed-header">
+        <div className="detailed-header-left">
+          <button
+            type="button"
+            id="back-to-map-btn"
+            className="secondary-btn"
+            style={{ height: 34, padding: '0 12px' }}
+            onClick={() => {
+              setHealMode(false);
+              onBackToMap();
+            }}
+          >
+            <ArrowLeft size={15} strokeWidth={1.6} />
+            <span>Back to map</span>
+          </button>
+
+          <div className="detailed-title-group">
+            <h2 className="detailed-title">{locationLabel}</h2>
+            <span className="detailed-subtitle">
+              Detailed high-resolution preview &amp; touchups
+              {stats ? ` · ${stats.gridCols}×${stats.gridRows} · ${stats.sourceName}` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="detailed-header-right">
+          {renderPrimaryCta(false)}
+        </div>
+      </header>
+
+      <div className="detailed-body">
+        <div className="detailed-viewport">
+          <Preview3DPane
+            geometry={geometry}
+            stats={stats}
+            bounds={bounds}
+            rotationDeg={settings.rotationDeg}
+            materialMode={materialMode}
+            appMode={appMode}
+            maxReliefMm={settings.maxReliefMm}
+            shadowboxFrame={settings.shadowboxFrame}
+            previewQuality="full"
+            autoDespike={settings.autoDespike}
+            healStrokeCount={healStrokeCount}
+            allowTouchup={true}
+            externalHealMode={healMode}
+            externalBrushRadiusMm={brushRadiusMm}
+            onHealModeChange={setHealMode}
+            loading={loading}
+            statusMessage={statusMessage}
+            error={error}
+            visible={true}
+            onMaterialModeChange={onMaterialModeChange}
+            onPreviewQualityChange={() => {}}
+            onToggleAutoDespike={() => onSettingsChange({ autoDespike: !settings.autoDespike })}
+            onAddHealStroke={onAddHealStroke}
+            onUndoHealStroke={onUndoHealStroke}
+            onClearHealStrokes={onClearHealStrokes}
+            onRegisterSnapshotCapture={onRegisterSnapshotCapture}
+          />
+        </div>
+
+        <aside className="detailed-sidebar" aria-label="Detailed model touchup controls">
+          <div className="sidebar-scroll">
+            {/* 1. Terrain touchups */}
+            <div className="control-section">
+              <div className="detailed-section-title">Terrain touchups</div>
+              <div className="section-body">
+                <div className="toggle-row">
+                  <div className="toggle-label-group">
+                    <span className="field-label">Auto-despike</span>
+                    <span className="field-hint">Remove isolated LiDAR spikes &amp; pits</span>
+                  </div>
+                  <button
+                    type="button"
+                    id="detailed-toggle-despike"
+                    role="switch"
+                    aria-checked={settings.autoDespike}
+                    className={`toggle-switch ${settings.autoDespike ? 'on' : ''}`}
+                    onClick={() => onSettingsChange({ autoDespike: !settings.autoDespike })}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+
+                <div className="field-row">
+                  <button
+                    type="button"
+                    id="detailed-heal-brush-btn"
+                    className={`secondary-btn ${healMode ? 'active' : ''}`}
+                    style={{ width: '100%' }}
+                    onClick={() => setHealMode((v) => !v)}
+                  >
+                    <Bandage size={15} strokeWidth={1.6} />
+                    <span>
+                      {healMode ? 'Spot healing brush active' : 'Spot healing brush'}
+                    </span>
+                  </button>
+                  <p className="field-hint">
+                    {healMode
+                      ? 'Click or drag on the 3D terrain to smooth blemishes (scroll to zoom, right-drag to pan)'
+                      : 'Paint directly over minor elevation glitches to blend them smoothly'}
+                  </p>
+                </div>
+
+                {(healMode || healStrokeCount > 0) && (
+                  <>
+                    <div className="field-row">
+                      <div className="field-label-row">
+                        <label htmlFor="detailed-brush-size" className="field-label">
+                          Brush radius
+                        </label>
+                        <span className="field-value">{brushRadiusMm.toFixed(1)} mm</span>
+                      </div>
+                      <input
+                        id="detailed-brush-size"
+                        type="range"
+                        className="studio-slider"
+                        min={2}
+                        max={14}
+                        step={0.5}
+                        value={brushRadiusMm}
+                        onChange={(e) => setBrushRadiusMm(Number(e.target.value))}
+                      />
+                    </div>
+
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        disabled={healStrokeCount === 0}
+                        onClick={onUndoHealStroke}
+                      >
+                        <Undo2 size={14} strokeWidth={1.6} />
+                        Undo ({healStrokeCount})
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        disabled={healStrokeCount === 0}
+                        onClick={onClearHealStrokes}
+                      >
+                        <Trash2 size={14} strokeWidth={1.6} />
+                        Clear
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <label htmlFor="detailed-smoothing" className="field-label">
+                      Overall smoothing
+                    </label>
+                    <span className="field-value">
+                      {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
+                    </span>
+                  </div>
+                  <input
+                    id="detailed-smoothing"
+                    type="range"
+                    className="studio-slider"
+                    min={0}
+                    max={4}
+                    step={1}
+                    value={Math.min(4, settings.smoothingPasses)}
+                    onChange={(e) => onSettingsChange({ smoothingPasses: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Finish & relief */}
+            <div className="control-section">
+              <div className="detailed-section-title">Finish &amp; relief</div>
+              <div className="section-body">
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <span className="field-label">Wood species</span>
+                    <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
+                  </div>
+                  <div className="wood-swatch-grid">
+                    {WOOD_LIST.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        className={`wood-swatch-btn ${
+                          woodSpecies === w.id && materialMode !== 'neutral' ? 'active' : ''
+                        }`}
+                        onClick={() => onWoodSpeciesChange(w.id)}
+                      >
+                        <span className="wood-swatch-dot" style={{ background: w.swatch }} />
+                        <span>{w.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label-group">
+                    <span className="field-label">Neutral preview</span>
+                    <span className="field-hint">High-contrast matte grey</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={materialMode === 'neutral'}
+                    className={`toggle-switch ${materialMode === 'neutral' ? 'on' : ''}`}
+                    onClick={() =>
+                      onMaterialModeChange(materialMode === 'neutral' ? woodSpecies : 'neutral')
+                    }
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label-group">
+                    <span className="field-label">Black shadowbox frame</span>
+                    <span className="field-hint">Float-mounted on white mat</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.shadowboxFrame}
+                    className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
+                    onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <label htmlFor="detailed-exaggeration" className="field-label">
+                      Vertical exaggeration
+                    </label>
+                    <span className="field-value">
+                      {(stats
+                        ? stats.effectiveExaggeration
+                        : settings.verticalExaggeration
+                      ).toFixed(2)}
+                      ×{stats?.reliefCapped ? ' (max)' : ''}
+                    </span>
+                  </div>
+                  <input
+                    id="detailed-exaggeration"
+                    type="range"
+                    className="studio-slider"
+                    min={
+                      stats
+                        ? Math.min(
+                            0.5,
+                            Math.max(0.1, Number((stats.maxPossibleExaggeration * 0.5).toFixed(2)))
+                          )
+                        : 0.5
+                    }
+                    max={stats ? stats.maxPossibleExaggeration : 5}
+                    step={0.01}
+                    value={
+                      stats
+                        ? Math.min(settings.verticalExaggeration, stats.maxPossibleExaggeration)
+                        : settings.verticalExaggeration
+                    }
+                    onChange={(e) =>
+                      onSettingsChange({ verticalExaggeration: Number(e.target.value) })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 3. GPX & Label fine-tune (only if active) */}
+            {(visibleTracks.length > 0 || settings.labelEnabled) && (
+              <div className="control-section">
+                <div className="detailed-section-title">Route &amp; label</div>
+                <div className="section-body">
+                  {visibleTracks.length > 0 && (
+                    <>
+                      <div className="field-row">
+                        <div className="field-label-row">
+                          <label htmlFor="detailed-gpx-width" className="field-label">
+                            Ridge width
+                          </label>
+                          <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
+                        </div>
+                        <input
+                          id="detailed-gpx-width"
+                          type="range"
+                          className="studio-slider"
+                          min={1.5}
+                          max={5}
+                          step={0.1}
+                          value={settings.gpxWidthMm}
+                          onChange={(e) =>
+                            onSettingsChange({ gpxWidthMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="field-row">
+                        <div className="field-label-row">
+                          <label htmlFor="detailed-gpx-depth" className="field-label">
+                            Ridge height
+                          </label>
+                          <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
+                        </div>
+                        <input
+                          id="detailed-gpx-depth"
+                          type="range"
+                          className="studio-slider"
+                          min={0.4}
+                          max={3.5}
+                          step={0.1}
+                          value={settings.gpxDepthMm}
+                          onChange={(e) =>
+                            onSettingsChange({ gpxDepthMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="field-row">
+                        <div className="field-label-row">
+                          <label htmlFor="detailed-gpx-smooth" className="field-label">
+                            Route smoothing
+                          </label>
+                          <span className="field-value">
+                            {settings.gpxSmoothing === 0 ? 'Off' : settings.gpxSmoothing}
+                          </span>
+                        </div>
+                        <input
+                          id="detailed-gpx-smooth"
+                          type="range"
+                          className="studio-slider"
+                          min={0}
+                          max={10}
+                          step={1}
+                          value={settings.gpxSmoothing}
+                          onChange={(e) =>
+                            onSettingsChange({ gpxSmoothing: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {settings.labelEnabled && (
+                    <>
+                      <div className="field-row">
+                        <div className="field-label-row">
+                          <label htmlFor="detailed-label-height" className="field-label">
+                            Plaque height
+                          </label>
+                          <span className="field-value">
+                            {settings.labelPlateHeightMm.toFixed(1)} mm
+                          </span>
+                        </div>
+                        <input
+                          id="detailed-label-height"
+                          type="range"
+                          className="studio-slider"
+                          min={1.0}
+                          max={settings.maxReliefMm}
+                          step={0.5}
+                          value={Math.min(settings.labelPlateHeightMm, settings.maxReliefMm)}
+                          onChange={(e) =>
+                            onSettingsChange({ labelPlateHeightMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="field-row">
+                        <div className="field-label-row">
+                          <label htmlFor="detailed-label-depth" className="field-label">
+                            Engrave depth
+                          </label>
+                          <span className="field-value">
+                            {settings.labelEngraveDepthMm.toFixed(1)} mm
+                          </span>
+                        </div>
+                        <input
+                          id="detailed-label-depth"
+                          type="range"
+                          className="studio-slider"
+                          min={0.6}
+                          max={1.8}
+                          step={0.1}
+                          value={settings.labelEngraveDepthMm}
+                          onChange={(e) =>
+                            onSettingsChange({ labelEngraveDepthMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="sidebar-footer">
+            {stats && (
+              <div className="specs-grid">
+                <div className="spec-cell">
+                  <span className="spec-label">Stock (W×D×H)</span>
+                  <span className="spec-value">
+                    {stats.printWidthMm.toFixed(0)}×{stats.printDepthMm.toFixed(0)}×
+                    {stats.printHeightMm.toFixed(1)} mm
+                  </span>
+                </div>
+                <div className="spec-cell">
+                  <span className="spec-label">Carved relief</span>
+                  <span className="spec-value">
+                    {stats.actualReliefMm.toFixed(1)} / {settings.maxReliefMm} mm
+                  </span>
+                </div>
+              </div>
+            )}
+            {renderPrimaryCta(true)}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

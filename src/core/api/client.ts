@@ -1,5 +1,6 @@
 import type {
   CustomerOrder,
+  DemHealStroke,
   GeoBounds,
   GpxTrack,
   ModelSettings,
@@ -41,6 +42,7 @@ export async function submitEtsyDesign(payload: {
   bounds: GeoBounds;
   settings: ModelSettings;
   tracks: GpxTrack[];
+  healStrokes?: DemHealStroke[];
   previewDataUrl?: string;
 }): Promise<{ id: string; createdAt: string }> {
   return apiJson('/api/designs', {
@@ -66,6 +68,7 @@ export async function submitDirectCheckout(payload: {
   bounds: GeoBounds;
   settings: ModelSettings;
   tracks: GpxTrack[];
+  healStrokes?: DemHealStroke[];
   previewDataUrl?: string;
 }): Promise<{ orderId: string; checkoutUrl: string | null; stripeLive: boolean }> {
   return apiJson('/api/checkout', {

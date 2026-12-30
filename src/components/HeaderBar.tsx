@@ -3,7 +3,6 @@ import {
   Box,
   Check,
   Columns2,
-  CreditCard,
   Download,
   Image as ImageIcon,
   Link2,
@@ -14,12 +13,10 @@ import {
   Mountain,
   Package,
   Search,
-  Send,
-  Tag,
   X,
 } from 'lucide-react';
 import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
-import { BRAND_NAME, IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
+import { BRAND_NAME } from '../core/siteMode';
 import type { AppMode, FamousPlace, GeoBounds, MeshStats, StoreConfig, ViewMode } from '../core/types';
 
 interface NominatimResult {
@@ -52,7 +49,6 @@ export function HeaderBar({
   appMode,
   viewMode,
   stats,
-  storeConfig,
   lockSquare,
   canAct,
   orderCount,
@@ -334,35 +330,28 @@ export function HeaderBar({
         {appMode === 'customer' ? (
           <button
             type="button"
-            id="header-submit-order-btn"
+            id="header-generate-detailed-btn"
             className="primary-btn"
             disabled={!canAct}
             onClick={onOpenOrderModal}
           >
-            {IS_ETSY_SITE ? (
-              <>
-                <Tag size={14} />
-                <span>Get Etsy Code</span>
-              </>
-            ) : IS_DIRECT_SITE ? (
-              <>
-                <CreditCard size={14} />
-                <span>Order &amp; Pay</span>
-                {storeConfig && (
-                  <span className="btn-size-badge">
-                    ${Math.round(storeConfig.fixedPriceCents / 100)} {storeConfig.currency}
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                <Send size={14} />
-                <span>Submit Order</span>
-              </>
-            )}
+            <Box size={15} strokeWidth={1.6} />
+            <span>Generate detailed model</span>
           </button>
         ) : (
           <>
+            <button
+              type="button"
+              id="header-generate-detailed-btn"
+              className="secondary-btn"
+              style={{ height: 36, padding: '0 11px' }}
+              disabled={!canAct}
+              onClick={onOpenOrderModal}
+              title="Open full-screen high-res 1m LiDAR preview and touchup tools"
+            >
+              <Box size={14} strokeWidth={1.6} />
+              <span>Detailed model</span>
+            </button>
             <button
               type="button"
               id="open-orders-btn"

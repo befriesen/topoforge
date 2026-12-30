@@ -24,6 +24,12 @@ interface Preview3DPaneProps {
   previewQuality: PreviewQuality;
   autoDespike: boolean;
   healStrokeCount: number;
+  /** Enable Spot Healing Brush & Despike controls on this viewport (true in Detailed Model view & Shop mode) */
+  allowTouchup?: boolean;
+  /** Optional externally controlled heal mode (used by DetailedModelView sidebar) */
+  externalHealMode?: boolean;
+  externalBrushRadiusMm?: number;
+  onHealModeChange?: (active: boolean) => void;
   loading: boolean;
   statusMessage: string;
   error: string | null;
@@ -189,12 +195,15 @@ export function Preview3DPane({
   previewQuality,
   autoDespike,
   healStrokeCount,
+  allowTouchup = false,
+  externalHealMode,
+  externalBrushRadiusMm,
+  onHealModeChange,
   loading,
   statusMessage,
   error,
   visible,
   onMaterialModeChange,
-  onPreviewQualityChange,
   onToggleAutoDespike,
   onAddHealStroke,
   onUndoHealStroke,
@@ -204,8 +213,17 @@ export function Preview3DPane({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [showWireframe, setShowWireframe] = useState(false);
   const [showBuildPlate, setShowBuildPlate] = useState(false);
-  const [healMode, setHealMode] = useState(false);
-  const [brushRadiusMm, setBrushRadiusMm] = useState(5.0);
+  const [internalHealMode, setInternalHealMode] = useState(false);
+  const [internalBrushRadiusMm, setInternalBrushRadiusMm] = useState(5.0);
+
+  const canTouchup = allowTouchup || appMode === 'shop';
+  const healMode = externalHealMode !== undefined ? externalHealMode : internalHealMode;
+  const brushRadiusMm =
+    externalBrushRadiusMm !== undefined ? externalBrushRadiusMm : internalBrushRadiusMm;
+  const setHealMode = (next: boolean) => {
+    setInternalHealMode(next);
+    onHealModeChange?.(next);
+  };
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -236,7 +254,7 @@ export function Preview3DPane({
     onAddHealStroke,
   });
   healStateRef.current = {
-    healMode: appMode === 'shop' && healMode,
+    healMode: canTouchup && healMode,
     brushRadiusMm,
     stats,
     bounds,
@@ -245,17 +263,17 @@ export function Preview3DPane({
   };
 
   useEffect(() => {
-    if (appMode !== 'shop' && healMode) {
-      setHealMode(false);
+    if (!canTouchup && internalHealMode) {
+      setInternalHealMode(false);
     }
-    const active = appMode === 'shop' && healMode;
+    const active = canTouchup && healMode;
     if (controlsRef.current) {
       controlsRef.current.enableRotate = !active;
     }
     if (!active && brushRingRef.current) {
       brushRingRef.current.visible = false;
     }
-  }, [appMode, healMode]);
+  }, [canTouchup, healMode, internalHealMode]);
 
   const fitCameraToStats = (
     currentStats: MeshStats | null,
@@ -677,37 +695,10 @@ export function Preview3DPane({
       <div className="pane-toolbar">
         <div className="pane-badge">
           <Box size={14} />
-          <span>3D Preview</span>
+          <span>{previewQuality === 'full' ? 'Detailed 3D Model' : 'Fast 3D Preview'}</span>
         </div>
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div className="floating-group" aria-label="Detailed 3D model generation">
-            {previewQuality === 'fast' ? (
-              <button
-                type="button"
-                id="quality-full"
-                className="floating-btn active"
-                onClick={() => onPreviewQualityChange('full')}
-                disabled={loading}
-                title="Fetch 1m LiDAR elevation data and generate full-resolution 350×350 3D model"
-                style={{ padding: '4px 10px', fontWeight: 500 }}
-              >
-                Generate detailed model
-              </button>
-            ) : (
-              <button
-                type="button"
-                id="quality-fast"
-                className="floating-btn active"
-                onClick={() => onPreviewQualityChange('fast')}
-                title="Detailed 1m LiDAR model active — click to switch back to fast preview"
-                style={{ padding: '4px 10px', fontWeight: 500 }}
-              >
-                Detailed model
-              </button>
-            )}
-          </div>
-
           <div className="floating-group" role="radiogroup" aria-label="Preview finish">
             {visibleMaterials.map((item) => (
               <button
@@ -723,7 +714,7 @@ export function Preview3DPane({
           </div>
 
           <div className="floating-group">
-            {appMode === 'shop' && (
+            {canTouchup && externalHealMode === undefined && (
               <>
                 <button
                   type="button"
@@ -738,22 +729,24 @@ export function Preview3DPane({
                   type="button"
                   id="toggle-heal-brush"
                   className={`floating-btn ${healMode ? 'active' : ''}`}
-                  onClick={() => setHealMode((v) => !v)}
+                  onClick={() => setHealMode(!healMode)}
                   title="Spot Healing Brush — paint over terrain blemishes directly on 3D preview"
                 >
                   <Bandage size={13} strokeWidth={1.6} />
                   Heal{healStrokeCount > 0 ? ` (${healStrokeCount})` : ''}
                 </button>
-                <button
-                  type="button"
-                  id="toggle-wireframe"
-                  className={`floating-btn ${showWireframe ? 'active' : ''}`}
-                  onClick={() => setShowWireframe((v) => !v)}
-                  title="Toggle STL mesh wireframe"
-                >
-                  Mesh
-                </button>
               </>
+            )}
+            {appMode === 'shop' && (
+              <button
+                type="button"
+                id="toggle-wireframe"
+                className={`floating-btn ${showWireframe ? 'active' : ''}`}
+                onClick={() => setShowWireframe((v) => !v)}
+                title="Toggle STL mesh wireframe"
+              >
+                Mesh
+              </button>
             )}
             {!shadowboxFrame && (
               <button
@@ -780,7 +773,7 @@ export function Preview3DPane({
         </div>
       </div>
 
-      {appMode === 'shop' && healMode && (
+      {canTouchup && externalHealMode === undefined && healMode && (
         <div
           className="hud-pill"
           style={{
@@ -801,7 +794,7 @@ export function Preview3DPane({
             max={14}
             step={0.5}
             value={brushRadiusMm}
-            onChange={(e) => setBrushRadiusMm(Number(e.target.value))}
+            onChange={(e) => setInternalBrushRadiusMm(Number(e.target.value))}
           />
           <span style={{ fontVariantNumeric: 'tabular-nums', minWidth: 38 }}>
             {brushRadiusMm.toFixed(1)} mm
@@ -845,7 +838,7 @@ export function Preview3DPane({
         style={{
           width: '100%',
           height: '100%',
-          cursor: appMode === 'shop' && healMode ? 'crosshair' : undefined,
+          cursor: canTouchup && healMode ? 'crosshair' : undefined,
         }}
       />
 
@@ -867,7 +860,7 @@ export function Preview3DPane({
 
           <div className="hud-pill preview-hint-pill">
             <span>
-              {appMode === 'shop' && healMode
+              {canTouchup && healMode
                 ? 'Click/drag: heal terrain · Scroll: zoom · Right-drag: pan'
                 : 'Drag: orbit · Scroll: zoom · Right-drag: pan'}
             </span>
