@@ -90,8 +90,10 @@ export type ViewMode = 'split' | 'map' | 'preview';
 export type AppMode = 'customer' | 'shop';
 
 export interface ModelSettings {
-  /** Stock horizontal size in millimeters (fixed 135×135mm default for CNC stock) */
+  /** Stock horizontal (east-west) width in millimeters (default 135 mm, adjustable in admin mode) */
   outputSizeMm: number;
+  /** Stock vertical (north-south) depth in millimeters; defaults to outputSizeMm when omitted */
+  outputDepthMm?: number;
   /** Solid wood base thickness below lowest valley in millimeters */
   baseThicknessMm: number;
   /** Maximum carved terrain relief above the base in millimeters (15.5mm CNC cap) */
@@ -104,7 +106,7 @@ export interface ModelSettings {
   smoothingPasses: number;
   /** Automatic median-outlier filter to remove isolated LiDAR spikes and nodata pits */
   autoDespike: boolean;
-  /** Lock selection box aspect ratio to 1:1 square */
+  /** Lock selection box aspect ratio to match the stock aspect ratio */
   lockSquare: boolean;
   /** Clockwise rotation of the map selection box in degrees (-180 to 180) */
   rotationDeg: number;
@@ -128,7 +130,7 @@ export interface ModelSettings {
   labelPlateHeightMm: number;
   /** Maximum V-carve engraving depth into the plaque in mm */
   labelEngraveDepthMm: number;
-  /** Display the 135×135mm wood carving mounted inside a black gallery shadowbox frame */
+  /** Display the wood carving mounted inside a black gallery shadowbox frame */
   shadowboxFrame: boolean;
   /** Optional integral machined wood border (disabled by default; kept for Shop STL flexibility) */
   frameEnabled: boolean;

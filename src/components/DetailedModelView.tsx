@@ -10,6 +10,11 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import {
+  getEffectiveDefaults,
+  getStockDimsMm,
+  type SavedFeatureDefaults,
+} from '../core/defaults';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
 import type {
@@ -24,6 +29,8 @@ import type {
   WoodSpeciesId,
 } from '../core/types';
 import { Preview3DPane } from './Preview3DPane';
+import { SaveDefaultButton } from './SaveDefaultButton';
+import { StockSizeControl } from './StockSizeControl';
 
 interface DetailedModelViewProps {
   open: boolean;
@@ -41,6 +48,11 @@ interface DetailedModelViewProps {
   loading: boolean;
   statusMessage: string;
   error: string | null;
+  savedDefaults: SavedFeatureDefaults;
+  savingDefaultKey: string | null;
+  recentlySavedKey: string | null;
+  onSaveDefault: (featureKey: string, patch: SavedFeatureDefaults) => void;
+  onStockSizeChange: (widthMm: number, depthMm: number) => void;
   onBackToMap: () => void;
   onSettingsChange: (patch: Partial<ModelSettings>) => void;
   onWoodSpeciesChange: (species: WoodSpeciesId) => void;
@@ -76,6 +88,11 @@ export function DetailedModelView({
   loading,
   statusMessage,
   error,
+  savedDefaults,
+  savingDefaultKey,
+  recentlySavedKey,
+  onSaveDefault,
+  onStockSizeChange,
   onBackToMap,
   onSettingsChange,
   onWoodSpeciesChange,
@@ -92,11 +109,40 @@ export function DetailedModelView({
 
   if (!open) return null;
 
+  const isAdmin = appMode === 'shop';
   const canSubmit = Boolean(geometry && !loading);
   const visibleTracks = tracks.filter((t) => t.visible);
+  const stockDims = getStockDimsMm(settings);
+  const effective = getEffectiveDefaults(savedDefaults);
+  const effectiveStock = getStockDimsMm(effective.settings);
+  const currentExag = Number(
+    (stats ? stats.effectiveExaggeration : settings.verticalExaggeration).toFixed(2)
+  );
+  const isNeutral = materialMode === 'neutral';
+
+  const renderSaveBtn = (
+    featureKey: string,
+    featureLabel: string,
+    isCurrentDefault: boolean,
+    isCustomSaved: boolean,
+    patch: SavedFeatureDefaults
+  ) => {
+    if (!isAdmin) return null;
+    return (
+      <SaveDefaultButton
+        featureKey={`detailed-${featureKey}`}
+        featureLabel={featureLabel}
+        isCurrentDefault={isCurrentDefault}
+        isCustomSaved={isCustomSaved}
+        saving={savingDefaultKey === featureKey}
+        justSaved={recentlySavedKey === featureKey}
+        onSave={() => onSaveDefault(featureKey, patch)}
+      />
+    );
+  };
 
   const renderPrimaryCta = (fullWidth = false) => {
-    if (appMode === 'shop') {
+    if (isAdmin) {
       return (
         <button
           type="button"
@@ -221,16 +267,25 @@ export function DetailedModelView({
                     <span className="field-label">Auto-despike</span>
                     <span className="field-hint">Remove isolated LiDAR spikes &amp; pits</span>
                   </div>
-                  <button
-                    type="button"
-                    id="detailed-toggle-despike"
-                    role="switch"
-                    aria-checked={settings.autoDespike}
-                    className={`toggle-switch ${settings.autoDespike ? 'on' : ''}`}
-                    onClick={() => onSettingsChange({ autoDespike: !settings.autoDespike })}
-                  >
-                    <span className="toggle-knob" />
-                  </button>
+                  <div className="toggle-controls-group">
+                    {renderSaveBtn(
+                      'autoDespike',
+                      'auto-despike',
+                      settings.autoDespike === effective.settings.autoDespike,
+                      savedDefaults.autoDespike !== undefined,
+                      { autoDespike: settings.autoDespike }
+                    )}
+                    <button
+                      type="button"
+                      id="detailed-toggle-despike"
+                      role="switch"
+                      aria-checked={settings.autoDespike}
+                      className={`toggle-switch ${settings.autoDespike ? 'on' : ''}`}
+                      onClick={() => onSettingsChange({ autoDespike: !settings.autoDespike })}
+                    >
+                      <span className="toggle-knob" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="field-row">
@@ -302,8 +357,17 @@ export function DetailedModelView({
                     <label htmlFor="detailed-smoothing" className="field-label">
                       Overall smoothing
                     </label>
-                    <span className="field-value">
-                      {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
+                    <span className="field-value-group">
+                      <span className="field-value">
+                        {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
+                      </span>
+                      {renderSaveBtn(
+                        'smoothingPasses',
+                        'DEM smoothing',
+                        settings.smoothingPasses === effective.settings.smoothingPasses,
+                        savedDefaults.smoothingPasses !== undefined,
+                        { smoothingPasses: settings.smoothingPasses }
+                      )}
                     </span>
                   </div>
                   <input
@@ -327,7 +391,16 @@ export function DetailedModelView({
                 <div className="field-row">
                   <div className="field-label-row">
                     <span className="field-label">Wood species</span>
-                    <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
+                    <span className="field-value-group">
+                      <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
+                      {renderSaveBtn(
+                        'woodSpecies',
+                        'wood species',
+                        woodSpecies === effective.woodSpecies,
+                        savedDefaults.woodSpecies !== undefined,
+                        { woodSpecies }
+                      )}
+                    </span>
                   </div>
                   <div className="wood-swatch-grid">
                     {WOOD_LIST.map((w) => (
@@ -351,17 +424,26 @@ export function DetailedModelView({
                     <span className="field-label">Neutral preview</span>
                     <span className="field-hint">High-contrast matte grey</span>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={materialMode === 'neutral'}
-                    className={`toggle-switch ${materialMode === 'neutral' ? 'on' : ''}`}
-                    onClick={() =>
-                      onMaterialModeChange(materialMode === 'neutral' ? woodSpecies : 'neutral')
-                    }
-                  >
-                    <span className="toggle-knob" />
-                  </button>
+                  <div className="toggle-controls-group">
+                    {renderSaveBtn(
+                      'neutralPreview',
+                      'neutral preview',
+                      isNeutral === effective.neutralPreview,
+                      savedDefaults.neutralPreview !== undefined,
+                      { neutralPreview: isNeutral }
+                    )}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isNeutral}
+                      className={`toggle-switch ${isNeutral ? 'on' : ''}`}
+                      onClick={() =>
+                        onMaterialModeChange(isNeutral ? woodSpecies : 'neutral')
+                      }
+                    >
+                      <span className="toggle-knob" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="toggle-row">
@@ -369,28 +451,68 @@ export function DetailedModelView({
                     <span className="field-label">Black shadowbox frame</span>
                     <span className="field-hint">Float-mounted on white mat</span>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.shadowboxFrame}
-                    className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
-                    onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
-                  >
-                    <span className="toggle-knob" />
-                  </button>
+                  <div className="toggle-controls-group">
+                    {renderSaveBtn(
+                      'shadowboxFrame',
+                      'black shadowbox frame',
+                      settings.shadowboxFrame === effective.settings.shadowboxFrame,
+                      savedDefaults.shadowboxFrame !== undefined,
+                      { shadowboxFrame: settings.shadowboxFrame }
+                    )}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.shadowboxFrame}
+                      className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
+                      onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
+                    >
+                      <span className="toggle-knob" />
+                    </button>
+                  </div>
                 </div>
+
+                {isAdmin && (
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <span className="field-label">Stock size</span>
+                      {renderSaveBtn(
+                        'stockSize',
+                        'stock size',
+                        stockDims.widthMm === effectiveStock.widthMm &&
+                          stockDims.depthMm === effectiveStock.depthMm,
+                        savedDefaults.outputSizeMm !== undefined ||
+                          savedDefaults.outputDepthMm !== undefined,
+                        { outputSizeMm: stockDims.widthMm, outputDepthMm: stockDims.depthMm }
+                      )}
+                    </div>
+                    <StockSizeControl
+                      idPrefix="detailed"
+                      widthMm={stockDims.widthMm}
+                      depthMm={stockDims.depthMm}
+                      onChange={onStockSizeChange}
+                    />
+                  </div>
+                )}
 
                 <div className="field-row">
                   <div className="field-label-row">
                     <label htmlFor="detailed-exaggeration" className="field-label">
                       Vertical exaggeration
                     </label>
-                    <span className="field-value">
-                      {(stats
-                        ? stats.effectiveExaggeration
-                        : settings.verticalExaggeration
-                      ).toFixed(2)}
-                      ×{stats?.reliefCapped ? ' (max)' : ''}
+                    <span className="field-value-group">
+                      <span className="field-value">
+                        {currentExag.toFixed(2)}
+                        ×{stats?.reliefCapped ? ' (max)' : ''}
+                      </span>
+                      {renderSaveBtn(
+                        'verticalExaggeration',
+                        'vertical exaggeration',
+                        savedDefaults.verticalExaggeration !== undefined
+                          ? Math.abs(currentExag - savedDefaults.verticalExaggeration) < 0.01
+                          : Boolean(stats && Math.abs(currentExag - stats.recommendedExaggeration) < 0.01),
+                        savedDefaults.verticalExaggeration !== undefined,
+                        { verticalExaggeration: currentExag }
+                      )}
                     </span>
                   </div>
                   <input
@@ -432,7 +554,16 @@ export function DetailedModelView({
                           <label htmlFor="detailed-gpx-width" className="field-label">
                             Ridge width
                           </label>
-                          <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
+                          <span className="field-value-group">
+                            <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
+                            {renderSaveBtn(
+                              'gpxWidthMm',
+                              'ridge width',
+                              Math.abs(settings.gpxWidthMm - effective.settings.gpxWidthMm) < 0.01,
+                              savedDefaults.gpxWidthMm !== undefined,
+                              { gpxWidthMm: Number(settings.gpxWidthMm.toFixed(1)) }
+                            )}
+                          </span>
                         </div>
                         <input
                           id="detailed-gpx-width"
@@ -452,7 +583,16 @@ export function DetailedModelView({
                           <label htmlFor="detailed-gpx-depth" className="field-label">
                             Ridge height
                           </label>
-                          <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
+                          <span className="field-value-group">
+                            <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
+                            {renderSaveBtn(
+                              'gpxDepthMm',
+                              'ridge height',
+                              Math.abs(settings.gpxDepthMm - effective.settings.gpxDepthMm) < 0.01,
+                              savedDefaults.gpxDepthMm !== undefined,
+                              { gpxDepthMm: Number(settings.gpxDepthMm.toFixed(1)) }
+                            )}
+                          </span>
                         </div>
                         <input
                           id="detailed-gpx-depth"
@@ -472,8 +612,17 @@ export function DetailedModelView({
                           <label htmlFor="detailed-gpx-smooth" className="field-label">
                             Route smoothing
                           </label>
-                          <span className="field-value">
-                            {settings.gpxSmoothing === 0 ? 'Off' : settings.gpxSmoothing}
+                          <span className="field-value-group">
+                            <span className="field-value">
+                              {settings.gpxSmoothing === 0 ? 'Off' : settings.gpxSmoothing}
+                            </span>
+                            {renderSaveBtn(
+                              'gpxSmoothing',
+                              'route smoothing',
+                              settings.gpxSmoothing === effective.settings.gpxSmoothing,
+                              savedDefaults.gpxSmoothing !== undefined,
+                              { gpxSmoothing: settings.gpxSmoothing }
+                            )}
                           </span>
                         </div>
                         <input
@@ -499,8 +648,17 @@ export function DetailedModelView({
                           <label htmlFor="detailed-label-height" className="field-label">
                             Plaque height
                           </label>
-                          <span className="field-value">
-                            {settings.labelPlateHeightMm.toFixed(1)} mm
+                          <span className="field-value-group">
+                            <span className="field-value">
+                              {settings.labelPlateHeightMm.toFixed(1)} mm
+                            </span>
+                            {renderSaveBtn(
+                              'labelPlateHeightMm',
+                              'plaque height',
+                              Math.abs(settings.labelPlateHeightMm - effective.settings.labelPlateHeightMm) < 0.01,
+                              savedDefaults.labelPlateHeightMm !== undefined,
+                              { labelPlateHeightMm: Number(settings.labelPlateHeightMm.toFixed(1)) }
+                            )}
                           </span>
                         </div>
                         <input
@@ -521,8 +679,17 @@ export function DetailedModelView({
                           <label htmlFor="detailed-label-depth" className="field-label">
                             Engrave depth
                           </label>
-                          <span className="field-value">
-                            {settings.labelEngraveDepthMm.toFixed(1)} mm
+                          <span className="field-value-group">
+                            <span className="field-value">
+                              {settings.labelEngraveDepthMm.toFixed(1)} mm
+                            </span>
+                            {renderSaveBtn(
+                              'labelEngraveDepthMm',
+                              'engrave depth',
+                              Math.abs(settings.labelEngraveDepthMm - effective.settings.labelEngraveDepthMm) < 0.01,
+                              savedDefaults.labelEngraveDepthMm !== undefined,
+                              { labelEngraveDepthMm: Number(settings.labelEngraveDepthMm.toFixed(1)) }
+                            )}
                           </span>
                         </div>
                         <input

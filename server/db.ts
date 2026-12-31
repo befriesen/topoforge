@@ -66,6 +66,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_orders_channel ON orders(channel);
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
   CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC);
+  CREATE TABLE IF NOT EXISTS app_defaults (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 // Unambiguous uppercase alphanumeric alphabet (no 0/O, 1/I/L) for easy Etsy Personalization typing
@@ -235,4 +240,51 @@ export function updateOrder(
 export function deleteOrder(id: string): boolean {
   const res = db.prepare('DELETE FROM orders WHERE id = ?').run(id);
   return Number(res.changes) > 0;
+}
+
+export function getAppDefaults(): Record<string, unknown> {
+  const rows = db.prepare('SELECT key, value_json FROM app_defaults').all() as unknown as Array<{
+    key: string;
+    value_json: string;
+  }>;
+  const out: Record<string, unknown> = {};
+  for (const row of rows) {
+    try {
+      out[row.key] = JSON.parse(row.value_json);
+    } catch {
+      // ignore corrupted rows
+    }
+  }
+  return out;
+}
+
+export function upsertAppDefaults(patch: Record<string, unknown>): Record<string, unknown> {
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO app_defaults (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+  );
+  db.exec('BEGIN');
+  try {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value !== undefined) {
+        stmt.run(key, JSON.stringify(value), now);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return getAppDefaults();
+}
+
+export function deleteAppDefault(key: string): Record<string, unknown> {
+  db.prepare('DELETE FROM app_defaults WHERE key = ?').run(key);
+  return getAppDefaults();
+}
+
+export function clearAppDefaults(): void {
+  db.prepare('DELETE FROM app_defaults').run();
 }

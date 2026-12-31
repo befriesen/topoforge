@@ -12,6 +12,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import { getStockDimsMm } from '../core/defaults';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { downloadOrderConfig } from '../core/orders/orderConfig';
 import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
@@ -293,8 +294,10 @@ export function OrderModal({
                 <div className="order-summary-title">{locationLabel}</div>
                 <div className="order-summary-list">
                   <span>
-                    <strong>Stock:</strong> {settings.outputSizeMm} × {settings.outputSizeMm} mm solid
-                    hardwood
+                    <strong>Stock:</strong> {(() => {
+                      const d = getStockDimsMm(settings);
+                      return `${d.widthMm} × ${d.depthMm} mm solid hardwood`;
+                    })()}
                   </span>
                   <span>
                     <strong>Wood:</strong> {WOOD_PALETTES[woodSpecies].label}

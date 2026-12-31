@@ -9,7 +9,7 @@ function getSessionSecret(): string {
 }
 
 function getExpectedPassword(): string {
-  return process.env.ADMIN_PASSWORD || 'ben';
+  return process.env.ADMIN_PASSWORD || 'Applesauce41';
 }
 
 export function verifyAdminPassword(candidate: string): boolean {

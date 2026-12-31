@@ -74,8 +74,24 @@ export function makeBoundsSquare(bounds: GeoBounds): GeoBounds {
   return createBoundsFromCenter(centerLat, centerLon, side, side);
 }
 
+/** Adjust a bounds box so its ground aspect ratio matches targetAspect (width/height), preserving center and geometric mean area */
+export function fitBoundsToAspect(bounds: GeoBounds, aspect: number): GeoBounds {
+  const { widthMeters, heightMeters } = boundsDimensionsMeters(bounds);
+  const clampedAspect = Math.max(0.2, Math.min(5, Number.isFinite(aspect) && aspect > 0 ? aspect : 1));
+  const geoMean = Math.max(250, Math.sqrt(widthMeters * heightMeters));
+  const targetW = geoMean * Math.sqrt(clampedAspect);
+  const targetH = geoMean / Math.sqrt(clampedAspect);
+  const centerLat = (bounds.north + bounds.south) / 2;
+  const centerLon = (bounds.east + bounds.west) / 2;
+  return createBoundsFromCenter(centerLat, centerLon, targetW, targetH);
+}
+
 /** Expand a bounds box by a relative padding ratio (e.g. 0.18 = 18% margin on each side) */
-export function padBounds(bounds: GeoBounds, padRatio: number, square = false): GeoBounds {
+export function padBounds(
+  bounds: GeoBounds,
+  padRatio: number,
+  lockAspect: boolean | number = false
+): GeoBounds {
   const { widthMeters, heightMeters } = boundsDimensionsMeters(bounds);
   const minSpan = 600; // at least 600m across for single-point or tiny tracks
   const paddedW = Math.max(minSpan, widthMeters * (1 + padRatio * 2));
@@ -83,9 +99,13 @@ export function padBounds(bounds: GeoBounds, padRatio: number, square = false): 
   const centerLat = (bounds.north + bounds.south) / 2;
   const centerLon = (bounds.east + bounds.west) / 2;
 
-  if (square) {
-    const side = Math.max(paddedW, paddedH);
-    return createBoundsFromCenter(centerLat, centerLon, side, side);
+  if (lockAspect) {
+    const rawAspect = typeof lockAspect === 'number' ? lockAspect : 1;
+    const targetAspect = Math.max(0.2, Math.min(5, Number.isFinite(rawAspect) && rawAspect > 0 ? rawAspect : 1));
+    if (paddedW / paddedH >= targetAspect) {
+      return createBoundsFromCenter(centerLat, centerLon, paddedW, paddedW / targetAspect);
+    }
+    return createBoundsFromCenter(centerLat, centerLon, paddedH * targetAspect, paddedH);
   }
   return createBoundsFromCenter(centerLat, centerLon, paddedW, paddedH);
 }

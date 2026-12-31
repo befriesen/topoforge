@@ -1,3 +1,4 @@
+import { computePrintDimsMm, getStockDimsMm } from '../defaults';
 import type {
   DemHealStroke,
   ElevationGrid,
@@ -18,6 +19,7 @@ export interface ProcessedPlaque {
   seamY: number;
   /** Physical X coordinates (mm from west edge) of the west & east seams */
   seamMinX: number;
+  /** Physical X coordinates (mm from west edge) of the west & east seams */
   seamMaxX: number;
   /** Flat plaque surface height in mm (baseThickness + labelPlateHeight) */
   plaqueZ: number;
@@ -121,7 +123,7 @@ function sampleBilinear(
 
 /**
  * Processes raw DEM elevation data for CNC wood milling:
- * - Supports fixed stock dimensions (e.g. 135x135mm) and strict max relief capping (15.5mm)
+ * - Supports adjustable square or rectangular stock dimensions (default 135x135mm) and strict max relief capping (15.5mm)
  * - Optional integral raised perimeter frame (remaps full map into the inner window cleanly)
  * - Smooth spline-swept 3D GPX raised ridge (zero heightfield stair-stepping)
  * - Optional sea-level flattening
@@ -137,9 +139,13 @@ export function processTerrain(
   const count = cols * rows;
 
   // Physical stock footprint (mm)
-  const aspect = widthMeters / heightMeters;
-  const printWidthMm = aspect >= 1 ? settings.outputSizeMm : settings.outputSizeMm * aspect;
-  const printDepthMm = aspect >= 1 ? settings.outputSizeMm / aspect : settings.outputSizeMm;
+  const stockDims = getStockDimsMm(settings);
+  const { printWidthMm, printDepthMm } = computePrintDimsMm(
+    widthMeters,
+    heightMeters,
+    stockDims.widthMm,
+    stockDims.depthMm
+  );
 
   // Integral frame geometry
   const frameWidthMm = settings.frameEnabled

@@ -1,3 +1,4 @@
+import type { SavedFeatureDefaults } from '../defaults';
 import type {
   CustomerOrder,
   DemHealStroke,
@@ -25,6 +26,11 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(data.error || `Request failed (${resp.status})`);
   }
   return data;
+}
+
+// ==================== SHARED FEATURE DEFAULTS (READ-ONLY PUBLIC) ====================
+export async function fetchFeatureDefaults(): Promise<{ defaults: SavedFeatureDefaults }> {
+  return apiJson('/api/defaults', { cache: 'no-store' });
 }
 
 // ==================== ETSY DESIGN CODE API ====================
@@ -141,5 +147,20 @@ export async function adminImportOrder(order: CustomerOrder): Promise<{ order: C
   return apiJson('/api/admin/orders/import', {
     method: 'POST',
     body: JSON.stringify(order),
+  });
+}
+
+export async function adminSaveDefaults(
+  patch: SavedFeatureDefaults
+): Promise<{ defaults: SavedFeatureDefaults }> {
+  return apiJson('/api/admin/defaults', {
+    method: 'PATCH',
+    body: JSON.stringify({ patch }),
+  });
+}
+
+export async function adminResetDefaults(): Promise<{ defaults: SavedFeatureDefaults }> {
+  return apiJson('/api/admin/defaults', {
+    method: 'DELETE',
   });
 }

@@ -10,26 +10,33 @@ import {
   formatDistance,
   normalizeLon,
 } from '../core/geo';
+import { FACTORY_BASEMAP, type SavedFeatureDefaults } from '../core/defaults';
 import {
   getBoundsMetrics,
   getRotatedBoxCorners,
   localMetersToGeo,
   projectGeoToLocalUV,
 } from '../core/geoRotation';
-import type { BasemapId, GeoBounds, GpxTrack } from '../core/types';
+import type { AppMode, BasemapId, GeoBounds, GpxTrack } from '../core/types';
+import { SaveDefaultButton } from './SaveDefaultButton';
 
 // Critical for MapLibre GL v6 + Vite bundling: point directly to the emitted worker bundle
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 interface MapPaneProps {
   bounds: GeoBounds;
-  lockSquare: boolean;
+  lockedAspect: number | null;
   rotationDeg: number;
   labelEnabled: boolean;
   basemap: BasemapId;
   tracks: GpxTrack[];
   fitRequestVersion: number;
   visible: boolean;
+  appMode?: AppMode;
+  savedDefaults?: SavedFeatureDefaults;
+  savingDefaultKey?: string | null;
+  recentlySavedKey?: string | null;
+  onSaveDefault?: (featureKey: string, patch: SavedFeatureDefaults) => void;
   onBasemapChange: (basemap: BasemapId) => void;
   onBoundsLiveChange: (bounds: GeoBounds) => void;
   onBoundsCommit: (bounds: GeoBounds) => void;
@@ -92,7 +99,7 @@ function resizeRotatedBox(
   dragLon: number,
   sideX: -1 | 0 | 1,
   sideY: -1 | 0 | 1,
-  lockSquare: boolean
+  lockedAspect: number | null
 ): GeoBounds {
   const { widthMeters, heightMeters } = getBoundsMetrics(sb);
   const { u, v } = projectGeoToLocalUV(dragLat, dragLon, sb, rotationDeg);
@@ -113,23 +120,47 @@ function resizeRotatedBox(
   let newW = Math.max(minSide, maxX - minX);
   let newH = Math.max(minSide, maxY - minY);
 
-  if (lockSquare) {
-    const side =
-      sideX !== 0 && sideY !== 0 ? (newW + newH) * 0.5 : sideX !== 0 ? newW : newH;
-    if (sideX === -1) minX = maxX - side;
-    else if (sideX === 1) maxX = minX + side;
-    else {
-      minX = -side * 0.5;
-      maxX = side * 0.5;
+  if (lockedAspect !== null && Number.isFinite(lockedAspect) && lockedAspect > 0) {
+    const aspect = Math.max(0.2, Math.min(5, lockedAspect));
+    let targetW: number;
+    let targetH: number;
+    if (sideX !== 0 && sideY !== 0) {
+      targetW = Math.max(minSide, (newW + newH * aspect) * 0.5);
+      targetH = targetW / aspect;
+      if (targetH < minSide) {
+        targetH = minSide;
+        targetW = targetH * aspect;
+      }
+    } else if (sideX !== 0) {
+      targetW = Math.max(minSide, newW);
+      targetH = targetW / aspect;
+      if (targetH < minSide) {
+        targetH = minSide;
+        targetW = targetH * aspect;
+      }
+    } else {
+      targetH = Math.max(minSide, newH);
+      targetW = targetH * aspect;
+      if (targetW < minSide) {
+        targetW = minSide;
+        targetH = targetW / aspect;
+      }
     }
-    if (sideY === -1) minY = maxY - side;
-    else if (sideY === 1) maxY = minY + side;
+
+    if (sideX === -1) minX = maxX - targetW;
+    else if (sideX === 1) maxX = minX + targetW;
     else {
-      minY = -side * 0.5;
-      maxY = side * 0.5;
+      minX = -targetW * 0.5;
+      maxX = targetW * 0.5;
     }
-    newW = side;
-    newH = side;
+    if (sideY === -1) minY = maxY - targetH;
+    else if (sideY === 1) maxY = minY + targetH;
+    else {
+      minY = -targetH * 0.5;
+      maxY = targetH * 0.5;
+    }
+    newW = targetW;
+    newH = targetH;
   }
 
   const shiftX = (minX + maxX) * 0.5;
@@ -255,13 +286,18 @@ type HandleKey = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'center';
 
 export function MapPane({
   bounds,
-  lockSquare,
+  lockedAspect,
   rotationDeg,
   labelEnabled,
   basemap,
   tracks,
   fitRequestVersion,
   visible,
+  appMode = 'customer',
+  savedDefaults,
+  savingDefaultKey = null,
+  recentlySavedKey = null,
+  onSaveDefault,
   onBasemapChange,
   onBoundsLiveChange,
   onBoundsCommit,
@@ -279,8 +315,8 @@ export function MapPane({
   // Latest props in refs for MapLibre drag callbacks
   const boundsRef = useRef(bounds);
   boundsRef.current = bounds;
-  const lockSquareRef = useRef(lockSquare);
-  lockSquareRef.current = lockSquare;
+  const lockedAspectRef = useRef(lockedAspect);
+  lockedAspectRef.current = lockedAspect;
   const rotationRef = useRef(rotationDeg);
   rotationRef.current = rotationDeg;
   const labelEnabledRef = useRef(labelEnabled);
@@ -675,30 +711,30 @@ export function MapPane({
 
     // Corner handles (rotation-aware)
     bindHandle('nw', nw, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 1, lockedAspectRef.current)
     );
     bindHandle('ne', ne, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 1, lockedAspectRef.current)
     );
     bindHandle('sw', sw, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, -1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, -1, lockedAspectRef.current)
     );
     bindHandle('se', se, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, -1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, -1, lockedAspectRef.current)
     );
 
     // Edge handles (rotation-aware)
     bindHandle('n', n, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, 1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, 1, lockedAspectRef.current)
     );
     bindHandle('s', s, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, -1, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 0, -1, lockedAspectRef.current)
     );
     bindHandle('e', e, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 0, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, 1, 0, lockedAspectRef.current)
     );
     bindHandle('w', w, (ll, sb) =>
-      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 0, lockSquareRef.current)
+      resizeRotatedBox(sb, rotationRef.current, ll.lat, ll.lng, -1, 0, lockedAspectRef.current)
     );
 
     // Center pan handle
@@ -830,6 +866,18 @@ export function MapPane({
                 {BASEMAP_CONFIGS[id].label}
               </button>
             ))}
+            {appMode === 'shop' && onSaveDefault && (
+              <SaveDefaultButton
+                featureKey="basemap"
+                featureLabel="basemap style"
+                compact
+                isCurrentDefault={basemap === (savedDefaults?.basemap ?? FACTORY_BASEMAP)}
+                isCustomSaved={savedDefaults?.basemap !== undefined}
+                saving={savingDefaultKey === 'basemap'}
+                justSaved={recentlySavedKey === 'basemap'}
+                onSave={() => onSaveDefault('basemap', { basemap })}
+              />
+            )}
           </div>
         </div>
       </div>

@@ -2,7 +2,7 @@
 
 TopoForge is a browser-based CNC wood terrain & GPX-to-STL configurator with a 3-way split storefront/admin architecture.
 - **Repository:** `https://github.com/befriesen/topoforge`
-- **Live static preview:** `https://befriesen.github.io/topoforge/` (Shop/Admin view: `#shop`, default dev passcode: `ben`)
+- **Live static preview:** `https://befriesen.github.io/topoforge/` (Shop/Admin view: `#shop`; configure `ADMIN_PASSWORD` / `VITE_SHOP_PASSCODE_HASH` in prod)
 
 ---
 
@@ -11,7 +11,7 @@ TopoForge is a browser-based CNC wood terrain & GPX-to-STL configurator with a 3
 1. **Zero Customer STL Access:** Customers must **never** be able to download or access raw STL buffers. Production STL generation (`includeStlBuffers: true`) and binary export (`src/core/mesh/exportStl.ts`) are strictly gated behind `appMode === 'shop'` and `IS_ADMIN_SITE || IS_STATIC_SITE`. Customers export/submit order configs (`.topoforge.json` or API payloads) containing bounds, settings, heal strokes, and raw GPX XML.
 2. **Etsy Policy Isolation (`SITE_MODE=etsy`):** `dist-etsy` must contain **zero** pricing, checkout buttons, Stripe references, or links to the direct storefront (`IS_ETSY_SITE` only generates a `TF-XXXX` personalization code).
 3. **CNC Stock & Machining Specs:**
-   - Stock footprint: fixed `135 × 135 mm` hardwood (`walnut`, `maple`, `cherry`, `oak`), `6 mm` base thickness, **`15.5 mm` max carved relief cap**.
+   - Stock footprint: default `135 × 135 mm` hardwood (`walnut`, `maple`, `cherry`, `oak`), adjustable (square or rectangular `50–600 mm`) in admin mode and saveable as default for shop & design modes; `6 mm` base thickness, **`15.5 mm` max carved relief cap**.
    - Tooling reference: `1/8"` (`3.175 mm`) roughing end mill + `0.3 mm` `30°` V-bit finishing/engraving tool.
    - Smart vertical exaggeration: auto-targets **`13 mm`** relief (minimum `1.0×`, or as close to `1.0×` as fits within `15.5 mm`) **only** on initial load, search/preset selection, and GPX upload/auto-frame — **never** overwrite exaggeration when the user manually drags/resizes/rotates the selection box.
    - Defaults: **Neutral** matte high-contrast preview (`materialMode = 'neutral'`), DEM smoothing `Off` (`0`), Auto-despike `Off`, Black shadowbox frame `On`, GPX raised ridge `2.0 mm` wide (`1.5 mm` min) × `2.0 mm` high with rounded crown & bottom fillet, GPX route smoothing **`1`** (`Off–10`).

@@ -10,15 +10,20 @@ import {
   verifyAdminPassword,
 } from './auth.ts';
 import {
+  clearAppDefaults,
+  deleteAppDefault,
   deleteOrder,
   generateShortCode,
+  getAppDefaults,
   getOrderById,
   insertOrder,
   listOrders,
   type BackendOrderStatus,
   type StoredOrderRecord,
   updateOrder,
+  upsertAppDefaults,
 } from './db.ts';
+import { sanitizeDefaultsPatch } from './defaults.ts';
 
 import {
   isEmailConfigured,
@@ -77,6 +82,7 @@ app.use((req, res, next) => {
     const allowed =
       req.path === '/api/designs' ||
       req.path === '/api/etsy-config' ||
+      (req.path === '/api/defaults' && req.method === 'GET') ||
       req.path === '/api/health';
     if (!allowed) {
       res.status(404).json({ error: 'Not found' });
@@ -88,6 +94,7 @@ app.use((req, res, next) => {
   // Direct storefront host (or default)
   const isDirectAllowed =
     req.path === '/api/store-config' ||
+    (req.path === '/api/defaults' && req.method === 'GET') ||
     req.path === '/api/checkout' ||
     req.path === '/api/webhooks/stripe' ||
     req.path === '/api/health' ||
@@ -187,6 +194,12 @@ app.get('/api/health', (_req, res) => {
     emailConfigured: isEmailConfigured(),
     currency: CURRENCY,
   });
+});
+
+// Public read-only feature defaults (used by shop, design, and admin modes)
+app.get('/api/defaults', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ defaults: sanitizeDefaultsPatch(getAppDefaults()) });
 });
 
 // ==================== ETSY DESIGN CODE ENDPOINT (NO PAYMENT / NO PRICING) ====================
@@ -304,7 +317,14 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
           : `${req.protocol}://${req.get('host')}`);
 
       const framed = Boolean((body.settings as { shadowboxFrame?: boolean }).shadowboxFrame);
-      const description = `${record.locationLabel} · 135×135mm ${record.woodSpecies} · ${
+      const rawStockW = Number((body.settings as { outputSizeMm?: number }).outputSizeMm);
+      const stockW = Number.isFinite(rawStockW) && rawStockW > 0 ? Math.round(rawStockW) : 135;
+      const rawStockD = (body.settings as { outputDepthMm?: number }).outputDepthMm;
+      const stockD =
+        rawStockD !== undefined && Number.isFinite(Number(rawStockD)) && Number(rawStockD) > 0
+          ? Math.round(Number(rawStockD))
+          : stockW;
+      const description = `${record.locationLabel} · ${stockW}×${stockD} mm ${record.woodSpecies} · ${
         framed ? 'Black Shadowbox Frame' : 'Unframed'
       }`;
 
@@ -351,7 +371,7 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
               currency: CURRENCY.toLowerCase(),
               unit_amount: FIXED_PRICE_CENTS,
               product_data: {
-                name: 'Custom Carved 3D Wood Terrain Map (135×135 mm)',
+                name: `Custom Carved 3D Wood Terrain Map (${stockW}×${stockD} mm)`,
                 description,
               },
             },
@@ -482,6 +502,35 @@ app.post('/api/admin/orders/import', requireAdmin, (req, res) => {
   };
   insertOrder(record);
   res.status(201).json({ order: record });
+});
+
+app.patch('/api/admin/defaults', requireAdmin, (req, res) => {
+  const rawBody =
+    req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+  const candidate =
+    rawBody.patch && typeof rawBody.patch === 'object' && !Array.isArray(rawBody.patch)
+      ? (rawBody.patch as Record<string, unknown>)
+      : rawBody;
+  const cleanPatch = sanitizeDefaultsPatch(candidate);
+  if (Object.keys(cleanPatch).length === 0) {
+    res.status(400).json({ error: 'No valid default settings provided.' });
+    return;
+  }
+  const defaults = sanitizeDefaultsPatch(upsertAppDefaults(cleanPatch));
+  res.json({ defaults });
+});
+
+app.delete('/api/admin/defaults', requireAdmin, (_req, res) => {
+  clearAppDefaults();
+  res.json({ defaults: {} });
+});
+
+app.delete('/api/admin/defaults/:key', requireAdmin, (req, res) => {
+  const key = String(req.params.key || '').trim();
+  const defaults = sanitizeDefaultsPatch(deleteAppDefault(key));
+  res.json({ defaults });
 });
 
 // ==================== BUILT-IN STATIC SERVING BY HOSTNAME ====================

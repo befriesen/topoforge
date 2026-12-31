@@ -15,7 +15,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { createBoundsFromCenter, FAMOUS_PLACES } from '../core/geo';
+import { createBoundsFromCenter, FAMOUS_PLACES, fitBoundsToAspect } from '../core/geo';
 import { BRAND_NAME } from '../core/siteMode';
 import type { AppMode, FamousPlace, GeoBounds, MeshStats, StoreConfig, ViewMode } from '../core/types';
 
@@ -33,6 +33,7 @@ interface HeaderBarProps {
   stats: MeshStats | null;
   storeConfig: StoreConfig | null;
   lockSquare: boolean;
+  stockAspect: number;
   canAct: boolean;
   orderCount: number;
   onViewModeChange: (mode: ViewMode) => void;
@@ -50,6 +51,7 @@ export function HeaderBar({
   viewMode,
   stats,
   lockSquare,
+  stockAspect,
   canAct,
   orderCount,
   onViewModeChange,
@@ -143,7 +145,10 @@ export function HeaderBar({
         3000,
         Math.min(35000, (targetBounds.north - targetBounds.south) * 111_000)
       );
-      targetBounds = createBoundsFromCenter(cLat, cLon, approxSideM, approxSideM);
+      targetBounds = fitBoundsToAspect(
+        createBoundsFromCenter(cLat, cLon, approxSideM, approxSideM),
+        stockAspect
+      );
     }
 
     const shortLabel = item.display_name.split(',')[0].trim();
@@ -155,7 +160,8 @@ export function HeaderBar({
   const handlePickFamous = (place: FamousPlace) => {
     setQuery(place.name);
     setOpen(false);
-    onSelectLocation(place.bounds, place.name);
+    const nextBounds = lockSquare ? fitBoundsToAspect(place.bounds, stockAspect) : place.bounds;
+    onSelectLocation(nextBounds, place.name);
   };
 
   const handleShareClick = () => {

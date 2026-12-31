@@ -241,6 +241,7 @@ export function Preview3DPane({
   const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const hasFramedRef = useRef(false);
   const prevShadowboxRef = useRef(shadowboxFrame);
+  const prevStockDimsRef = useRef<{ w: number; d: number } | null>(null);
 
   // Refs for 3D raycast painting
   const isPaintingRef = useRef(false);
@@ -314,7 +315,7 @@ export function Preview3DPane({
     const width = container.clientWidth || 600;
     const height = container.clientHeight || 500;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 4000);
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 8000);
     camera.position.set(200, 290, 250);
     cameraRef.current = camera;
 
@@ -337,7 +338,7 @@ export function Preview3DPane({
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.minDistance = 30;
-    controls.maxDistance = 1200;
+    controls.maxDistance = 2800;
     controlsRef.current = controls;
 
     // Warm gallery 3-point lighting
@@ -367,7 +368,7 @@ export function Preview3DPane({
 
     // Shadow-receiving floor plane
     const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(1400, 1400),
+      new THREE.PlaneGeometry(2800, 2800),
       new THREE.ShadowMaterial({ opacity: 0.16 })
     );
     shadowPlane.rotation.x = -Math.PI / 2;
@@ -376,19 +377,8 @@ export function Preview3DPane({
     scene.add(shadowPlane);
     shadowPlaneRef.current = shadowPlane;
 
-    // Subtle workbench reference grid centered around 135x135mm stock
+    // Workbench reference grid group (rebuilt dynamically when stock dimensions change)
     const plateGroup = new THREE.Group();
-    const plateGrid = new THREE.GridHelper(220, 22, '#b2aca0', '#d8d4ca');
-    plateGrid.position.y = -0.02;
-    plateGroup.add(plateGrid);
-
-    const stockOutline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(135, 0.2, 135)),
-      new THREE.LineBasicMaterial({ color: '#8f887a' })
-    );
-    stockOutline.position.y = -0.04;
-    plateGroup.add(stockOutline);
-
     plateGroup.visible = false;
     scene.add(plateGroup);
     buildPlateGroupRef.current = plateGroup;
@@ -553,10 +543,56 @@ export function Preview3DPane({
     }
   }, [showBuildPlate, shadowboxFrame]);
 
-  // Build / update 3D Black Shadowbox Display Frame around the wood block
+  // Build / update 3D Black Shadowbox Display Frame, reference grid, shadow frustum, and camera fit
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+
+    const w = stats?.printWidthMm ?? 135;
+    const d = stats?.printDepthMm ?? 135;
+
+    // Rebuild workbench reference grid & stock outline for the active stock dimensions
+    const plateGroup = buildPlateGroupRef.current;
+    if (plateGroup) {
+      while (plateGroup.children.length > 0) {
+        const child = plateGroup.children[0];
+        plateGroup.remove(child);
+        if (child instanceof THREE.LineSegments || child instanceof THREE.GridHelper) {
+          child.geometry.dispose();
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => m.dispose());
+          } else {
+            child.material.dispose();
+          }
+        }
+      }
+      const gridSize = Math.max(220, Math.ceil((Math.max(w, d) + 80) / 20) * 20);
+      const gridDivs = Math.max(10, Math.round(gridSize / 10));
+      const plateGrid = new THREE.GridHelper(gridSize, gridDivs, '#b2aca0', '#d8d4ca');
+      plateGrid.position.y = -0.02;
+      plateGroup.add(plateGrid);
+
+      const stockOutline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 0.2, d)),
+        new THREE.LineBasicMaterial({ color: '#8f887a' })
+      );
+      stockOutline.position.y = -0.04;
+      plateGroup.add(stockOutline);
+    }
+
+    // Update shadow camera frustum so larger stock sizes never clip shadows
+    if (keyLightRef.current) {
+      const shadowExtent = shadowboxFrame
+        ? Math.max(240, Math.max(w, d) * 1.35)
+        : Math.max(180, Math.max(w, d) * 0.9);
+      const shadowCam = keyLightRef.current.shadow.camera;
+      shadowCam.left = -shadowExtent;
+      shadowCam.right = shadowExtent;
+      shadowCam.top = shadowExtent;
+      shadowCam.bottom = -shadowExtent;
+      shadowCam.far = Math.max(900, shadowExtent * 4);
+      shadowCam.updateProjectionMatrix();
+    }
 
     if (shadowboxRef.current) {
       scene.remove(shadowboxRef.current);
@@ -577,8 +613,18 @@ export function Preview3DPane({
       shadowPlaneRef.current.position.y = -0.05;
     }
 
-    // Re-frame camera cleanly when user toggles shadowbox ON or OFF
-    if (prevShadowboxRef.current !== shadowboxFrame && stats) {
+    const stockDimsChanged =
+      stats &&
+      prevStockDimsRef.current !== null &&
+      (Math.abs(prevStockDimsRef.current.w - stats.printWidthMm) > 0.5 ||
+        Math.abs(prevStockDimsRef.current.d - stats.printDepthMm) > 0.5);
+
+    if (stats) {
+      prevStockDimsRef.current = { w: stats.printWidthMm, d: stats.printDepthMm };
+    }
+
+    // Re-frame camera cleanly when user toggles shadowbox ON/OFF or adjusts stock size
+    if ((prevShadowboxRef.current !== shadowboxFrame || stockDimsChanged) && stats) {
       prevShadowboxRef.current = shadowboxFrame;
       fitCameraToStats(stats, shadowboxFrame, false);
     }

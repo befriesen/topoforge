@@ -85,12 +85,21 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatStockDims(settings: Record<string, unknown>): string {
+  const rawW = Number(settings.outputSizeMm);
+  const stockW = Number.isFinite(rawW) && rawW > 0 ? Math.round(rawW) : 135;
+  const rawD = settings.outputDepthMm !== undefined ? Number(settings.outputDepthMm) : stockW;
+  const stockD = Number.isFinite(rawD) && rawD > 0 ? Math.round(rawD) : stockW;
+  return `${stockW} × ${stockD} mm`;
+}
+
 /** Notify the shop owner about a new paid Direct order (or optional Etsy design save) */
 export async function notifyShopOfOrder(order: StoredOrderRecord): Promise<void> {
   if (!SHOP_NOTIFY_EMAIL) return;
 
   const isEtsy = order.channel === 'etsy';
   const framed = Boolean((order.settings as { shadowboxFrame?: boolean }).shadowboxFrame);
+  const stockDims = formatStockDims(order.settings);
   const gpxCount = Array.isArray(order.tracks) ? order.tracks.length : 0;
   const subject = isEtsy
     ? `[${BRAND_NAME}] New Etsy Design Saved: ${order.id} (${order.locationLabel})`
@@ -100,6 +109,7 @@ export async function notifyShopOfOrder(order: StoredOrderRecord): Promise<void>
     `Order / Design ID: ${order.id}`,
     `Channel:           ${isEtsy ? 'ETSY DESIGN CODE' : 'DIRECT (PAID)'}`,
     `Location:          ${order.locationLabel}`,
+    `Stock Size:        ${stockDims}`,
     `Wood Species:      ${order.woodSpecies}`,
     `Frame:             ${framed ? 'Black Shadowbox Frame' : 'Unframed Wood Block'}`,
     `GPX Tracks:        ${gpxCount}`,
@@ -117,6 +127,7 @@ export async function notifyShopOfOrder(order: StoredOrderRecord): Promise<void>
       <table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:14px;">
         <tr><td style="padding:5px 0;color:#666;">Reference ID</td><td style="padding:5px 0;font-weight:700;font-family:monospace;">${escapeHtml(order.id)}</td></tr>
         <tr><td style="padding:5px 0;color:#666;">Location</td><td style="padding:5px 0;font-weight:600;">${escapeHtml(order.locationLabel)}</td></tr>
+        <tr><td style="padding:5px 0;color:#666;">Stock Size</td><td style="padding:5px 0;">${escapeHtml(stockDims)}</td></tr>
         <tr><td style="padding:5px 0;color:#666;">Wood &amp; Frame</td><td style="padding:5px 0;">${escapeHtml(order.woodSpecies)} · ${framed ? 'Black Shadowbox Frame' : 'Unframed'}</td></tr>
         <tr><td style="padding:5px 0;color:#666;">GPX Routes</td><td style="padding:5px 0;">${gpxCount}</td></tr>
         <tr><td style="padding:5px 0;color:#666;">Customer</td><td style="padding:5px 0;">${escapeHtml(order.customerName || '—')} ${order.customerEmail ? `(${escapeHtml(order.customerEmail)})` : ''}</td></tr>
@@ -140,6 +151,7 @@ export async function sendCustomerOrderConfirmation(order: StoredOrderRecord): P
   if (!order.customerEmail || order.channel !== 'direct') return;
 
   const framed = Boolean((order.settings as { shadowboxFrame?: boolean }).shadowboxFrame);
+  const stockDims = formatStockDims(order.settings);
   const gpxCount = Array.isArray(order.tracks) ? order.tracks.length : 0;
   const subject = `Order Confirmed: ${order.id} — Your Custom ${order.locationLabel} Wood Map`;
 
@@ -150,7 +162,7 @@ export async function sendCustomerOrderConfirmation(order: StoredOrderRecord): P
     ``,
     `Order Reference: ${order.id}`,
     `Location:        ${order.locationLabel}`,
-    `Stock Size:      135 x 135 mm solid hardwood`,
+    `Stock Size:      ${stockDims} solid hardwood`,
     `Wood Species:    ${order.woodSpecies}`,
     `Display Frame:   ${framed ? 'Black Shadowbox Frame (white mat)' : 'Unframed wood block'}`,
     `GPX Trail:       ${gpxCount > 0 ? `${gpxCount} route(s) included` : 'Terrain only'}`,
@@ -169,7 +181,7 @@ export async function sendCustomerOrderConfirmation(order: StoredOrderRecord): P
         <div style="font-size:20px;font-weight:700;font-family:monospace;margin:2px 0 10px;">${escapeHtml(order.id)}</div>
         <div style="font-size:13.5px;">
           <div><strong>Location:</strong> ${escapeHtml(order.locationLabel)}</div>
-          <div><strong>Stock:</strong> 135 × 135 mm solid ${escapeHtml(order.woodSpecies)}</div>
+          <div><strong>Stock:</strong> ${escapeHtml(stockDims)} solid ${escapeHtml(order.woodSpecies)}</div>
           <div><strong>Frame:</strong> ${framed ? 'Black Shadowbox Frame (white mat)' : 'Unframed wood block'}</div>
           <div><strong>GPX Route:</strong> ${gpxCount > 0 ? `${gpxCount} route(s) carved` : 'Terrain only'}</div>
           ${order.engravingText ? `<div><strong>Back Engraving:</strong> "${escapeHtml(order.engravingText)}"</div>` : ''}

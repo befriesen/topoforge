@@ -10,6 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { getStockDimsMm } from '../core/defaults';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { downloadJobSheet, parseOrderConfigText } from '../core/orders/orderConfig';
 import type { CustomerOrder, OrderStatus } from '../core/types';
@@ -276,8 +277,11 @@ export function OrdersDrawer({
                       <div className="order-queue-location">{order.locationLabel}</div>
                       <div className="order-queue-specs">
                         {WOOD_PALETTES[order.woodSpecies]?.label || order.woodSpecies} ·{' '}
-                        {order.settings.outputSizeMm}×{order.settings.outputSizeMm}mm ·{' '}
-                        {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
+                        {(() => {
+                          const d = getStockDimsMm(order.settings);
+                          return `${d.widthMm}×${d.depthMm}mm`;
+                        })()}{' '}
+                        · {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
                         {order.tracks.length > 0
                           ? `${order.tracks.length} GPX (Raised ridge)`
                           : 'No GPX'}

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Bookmark,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -12,6 +13,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import {
+  getEffectiveDefaults,
+  getStockDimsMm,
+  type SavedFeatureDefaults,
+} from '../core/defaults';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
 import {
   LABEL_FONTS,
@@ -31,6 +37,8 @@ import type {
   PreviewMaterialMode,
   WoodSpeciesId,
 } from '../core/types';
+import { SaveDefaultButton } from './SaveDefaultButton';
+import { StockSizeControl } from './StockSizeControl';
 
 interface ControlSidebarProps {
   appMode: AppMode;
@@ -44,6 +52,13 @@ interface ControlSidebarProps {
   gpxError: string | null;
   canAct: boolean;
   activeOrderId: string | null;
+  savedDefaults: SavedFeatureDefaults;
+  savingDefaultKey: string | null;
+  recentlySavedKey: string | null;
+  defaultsError: string | null;
+  onSaveDefault: (featureKey: string, patch: SavedFeatureDefaults) => void;
+  onResetDefaults: () => void;
+  onStockSizeChange: (widthMm: number, depthMm: number) => void;
   onSettingsChange: (patch: Partial<ModelSettings>) => void;
   onWoodSpeciesChange: (species: WoodSpeciesId) => void;
   onMaterialModeChange: (mode: PreviewMaterialMode) => void;
@@ -84,6 +99,13 @@ export function ControlSidebar({
   gpxError,
   canAct,
   activeOrderId,
+  savedDefaults,
+  savingDefaultKey,
+  recentlySavedKey,
+  defaultsError,
+  onSaveDefault,
+  onResetDefaults,
+  onStockSizeChange,
   onSettingsChange,
   onWoodSpeciesChange,
   onMaterialModeChange,
@@ -111,14 +133,71 @@ export function ControlSidebar({
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const isAdmin = appMode === 'shop';
   const dims = boundsDimensionsMeters(bounds);
+  const stockDims = getStockDimsMm(settings);
+  const isSquareStock = stockDims.widthMm === stockDims.depthMm;
+  const effective = getEffectiveDefaults(savedDefaults);
+  const effectiveStock = getStockDimsMm(effective.settings);
+  const savedOverrideCount = Object.keys(savedDefaults).length;
+  const currentExag = Number(
+    (stats ? stats.effectiveExaggeration : settings.verticalExaggeration).toFixed(2)
+  );
+  const isNeutral = materialMode === 'neutral';
+
+  const renderSaveBtn = (
+    featureKey: string,
+    featureLabel: string,
+    isCurrentDefault: boolean,
+    isCustomSaved: boolean,
+    patch: SavedFeatureDefaults
+  ) => {
+    if (!isAdmin) return null;
+    return (
+      <SaveDefaultButton
+        featureKey={featureKey}
+        featureLabel={featureLabel}
+        isCurrentDefault={isCurrentDefault}
+        isCustomSaved={isCustomSaved}
+        saving={savingDefaultKey === featureKey}
+        justSaved={recentlySavedKey === featureKey}
+        onSave={() => onSaveDefault(featureKey, patch)}
+      />
+    );
+  };
 
   return (
     <aside className="control-sidebar" aria-label="Carving configuration controls">
       <div className="sidebar-scroll">
-        {appMode === 'shop' && activeOrderId && (
+        {isAdmin && activeOrderId && (
           <div className="active-order-banner">
             Loaded order <strong>{activeOrderId}</strong>
+          </div>
+        )}
+
+        {isAdmin && (
+          <div className="admin-defaults-bar">
+            <div className="admin-defaults-bar-row">
+              <span className="admin-defaults-title">
+                <Bookmark size={12} strokeWidth={1.9} />
+                <span>Shop &amp; design defaults</span>
+                {savedOverrideCount > 0 && (
+                  <span className="section-count-badge">{savedOverrideCount}</span>
+                )}
+              </span>
+              {savedOverrideCount > 0 && (
+                <button
+                  type="button"
+                  id="reset-all-defaults-btn"
+                  className="admin-reset-defaults-btn"
+                  disabled={savingDefaultKey !== null}
+                  onClick={onResetDefaults}
+                >
+                  {savingDefaultKey === '__reset__' ? 'Resetting…' : 'Reset all'}
+                </button>
+              )}
+            </div>
+            {defaultsError && <div className="error-banner">{defaultsError}</div>}
           </div>
         )}
 
@@ -145,7 +224,16 @@ export function ControlSidebar({
               <div className="field-row">
                 <div className="field-label-row">
                   <span className="field-label">Wood species</span>
-                  <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
+                  <span className="field-value-group">
+                    <span className="field-value">{WOOD_PALETTES[woodSpecies].label}</span>
+                    {renderSaveBtn(
+                      'woodSpecies',
+                      'wood species',
+                      woodSpecies === effective.woodSpecies,
+                      savedDefaults.woodSpecies !== undefined,
+                      { woodSpecies }
+                    )}
+                  </span>
                 </div>
                 <div className="wood-swatch-grid">
                   {WOOD_SWATCHES.map((w) => (
@@ -170,18 +258,27 @@ export function ControlSidebar({
                   <span className="field-label">Neutral preview</span>
                   <span className="field-hint">Matte grey view without wood grain</span>
                 </div>
-                <button
-                  type="button"
-                  id="toggle-neutral-preview"
-                  role="switch"
-                  aria-checked={materialMode === 'neutral'}
-                  className={`toggle-switch ${materialMode === 'neutral' ? 'on' : ''}`}
-                  onClick={() =>
-                    onMaterialModeChange(materialMode === 'neutral' ? woodSpecies : 'neutral')
-                  }
-                >
-                  <span className="toggle-knob" />
-                </button>
+                <div className="toggle-controls-group">
+                  {renderSaveBtn(
+                    'neutralPreview',
+                    'neutral preview',
+                    isNeutral === effective.neutralPreview,
+                    savedDefaults.neutralPreview !== undefined,
+                    { neutralPreview: isNeutral }
+                  )}
+                  <button
+                    type="button"
+                    id="toggle-neutral-preview"
+                    role="switch"
+                    aria-checked={isNeutral}
+                    className={`toggle-switch ${isNeutral ? 'on' : ''}`}
+                    onClick={() =>
+                      onMaterialModeChange(isNeutral ? woodSpecies : 'neutral')
+                    }
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
               </div>
 
               <div className="toggle-row">
@@ -189,24 +286,56 @@ export function ControlSidebar({
                   <span className="field-label">Black shadowbox frame</span>
                   <span className="field-hint">Float-mounted on white mat</span>
                 </div>
-                <button
-                  type="button"
-                  id="toggle-shadowbox-frame"
-                  role="switch"
-                  aria-checked={settings.shadowboxFrame}
-                  className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
-                  onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
-                >
-                  <span className="toggle-knob" />
-                </button>
+                <div className="toggle-controls-group">
+                  {renderSaveBtn(
+                    'shadowboxFrame',
+                    'black shadowbox frame',
+                    settings.shadowboxFrame === effective.settings.shadowboxFrame,
+                    savedDefaults.shadowboxFrame !== undefined,
+                    { shadowboxFrame: settings.shadowboxFrame }
+                  )}
+                  <button
+                    type="button"
+                    id="toggle-shadowbox-frame"
+                    role="switch"
+                    aria-checked={settings.shadowboxFrame}
+                    className={`toggle-switch ${settings.shadowboxFrame ? 'on' : ''}`}
+                    onClick={() => onSettingsChange({ shadowboxFrame: !settings.shadowboxFrame })}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
               </div>
 
-              <div className="field-label-row">
-                <span className="field-label">Stock size</span>
-                <span className="field-value">
-                  {settings.outputSizeMm} × {settings.outputSizeMm} mm
-                </span>
-              </div>
+              {isAdmin ? (
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <span className="field-label">Stock size</span>
+                    {renderSaveBtn(
+                      'stockSize',
+                      'stock size',
+                      stockDims.widthMm === effectiveStock.widthMm &&
+                        stockDims.depthMm === effectiveStock.depthMm,
+                      savedDefaults.outputSizeMm !== undefined ||
+                        savedDefaults.outputDepthMm !== undefined,
+                      { outputSizeMm: stockDims.widthMm, outputDepthMm: stockDims.depthMm }
+                    )}
+                  </div>
+                  <StockSizeControl
+                    idPrefix="sidebar"
+                    widthMm={stockDims.widthMm}
+                    depthMm={stockDims.depthMm}
+                    onChange={onStockSizeChange}
+                  />
+                </div>
+              ) : (
+                <div className="field-label-row">
+                  <span className="field-label">Stock size</span>
+                  <span className="field-value">
+                    {stockDims.widthMm} × {stockDims.depthMm} mm
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -349,7 +478,16 @@ export function ControlSidebar({
                   <label htmlFor="slider-gpx-width" className="field-label">
                     Ridge width
                   </label>
-                  <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
+                  <span className="field-value-group">
+                    <span className="field-value">{settings.gpxWidthMm.toFixed(1)} mm</span>
+                    {renderSaveBtn(
+                      'gpxWidthMm',
+                      'ridge width',
+                      Math.abs(settings.gpxWidthMm - effective.settings.gpxWidthMm) < 0.01,
+                      savedDefaults.gpxWidthMm !== undefined,
+                      { gpxWidthMm: Number(settings.gpxWidthMm.toFixed(1)) }
+                    )}
+                  </span>
                 </div>
                 <input
                   id="slider-gpx-width"
@@ -368,7 +506,16 @@ export function ControlSidebar({
                   <label htmlFor="slider-gpx-depth" className="field-label">
                     Ridge height
                   </label>
-                  <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
+                  <span className="field-value-group">
+                    <span className="field-value">{settings.gpxDepthMm.toFixed(1)} mm</span>
+                    {renderSaveBtn(
+                      'gpxDepthMm',
+                      'ridge height',
+                      Math.abs(settings.gpxDepthMm - effective.settings.gpxDepthMm) < 0.01,
+                      savedDefaults.gpxDepthMm !== undefined,
+                      { gpxDepthMm: Number(settings.gpxDepthMm.toFixed(1)) }
+                    )}
+                  </span>
                 </div>
                 <input
                   id="slider-gpx-depth"
@@ -387,8 +534,17 @@ export function ControlSidebar({
                   <label htmlFor="slider-gpx-smoothing" className="field-label">
                     Route smoothing
                   </label>
-                  <span className="field-value">
-                    {settings.gpxSmoothing === 0 ? 'Off' : `${settings.gpxSmoothing}`}
+                  <span className="field-value-group">
+                    <span className="field-value">
+                      {settings.gpxSmoothing === 0 ? 'Off' : `${settings.gpxSmoothing}`}
+                    </span>
+                    {renderSaveBtn(
+                      'gpxSmoothing',
+                      'route smoothing',
+                      settings.gpxSmoothing === effective.settings.gpxSmoothing,
+                      savedDefaults.gpxSmoothing !== undefined,
+                      { gpxSmoothing: settings.gpxSmoothing }
+                    )}
                   </span>
                 </div>
                 <input
@@ -431,16 +587,25 @@ export function ControlSidebar({
                   <label htmlFor="slider-rotation" className="field-label">
                     Map rotation
                   </label>
-                  <span className="field-value">
-                    {Math.round(settings.rotationDeg)}°
-                    {settings.rotationDeg !== 0 && (
-                      <button
-                        type="button"
-                        className="inline-reset-btn"
-                        onClick={() => onSettingsChange({ rotationDeg: 0 })}
-                      >
-                        Reset
-                      </button>
+                  <span className="field-value-group">
+                    <span className="field-value">
+                      {Math.round(settings.rotationDeg)}°
+                      {settings.rotationDeg !== 0 && (
+                        <button
+                          type="button"
+                          className="inline-reset-btn"
+                          onClick={() => onSettingsChange({ rotationDeg: 0 })}
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </span>
+                    {renderSaveBtn(
+                      'rotationDeg',
+                      'map rotation',
+                      Math.round(settings.rotationDeg) === Math.round(effective.settings.rotationDeg),
+                      savedDefaults.rotationDeg !== undefined,
+                      { rotationDeg: Math.round(settings.rotationDeg) }
                     )}
                   </span>
                 </div>
@@ -456,12 +621,21 @@ export function ControlSidebar({
                 />
               </div>
 
-              {(appMode === 'shop' || IS_STATIC_SITE) && (
+              {(isAdmin || IS_STATIC_SITE) && (
                 <div className="field-row">
                   <div className="field-label-row">
                     <span className="field-label">Elevation source</span>
-                    <span className="field-value">
-                      {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
+                    <span className="field-value-group">
+                      <span className="field-value">
+                        {DATA_SOURCE_OPTIONS.find((d) => d.id === elevationPref)?.label}
+                      </span>
+                      {renderSaveBtn(
+                        'elevationPref',
+                        'elevation source',
+                        elevationPref === effective.elevationPref,
+                        savedDefaults.elevationPref !== undefined,
+                        { elevationPref }
+                      )}
                     </span>
                   </div>
                   <div className="chip-row" role="radiogroup" aria-label="Elevation data source">
@@ -508,12 +682,20 @@ export function ControlSidebar({
                   <label htmlFor="slider-exaggeration" className="field-label">
                     Vertical exaggeration
                   </label>
-                  <span className="field-value">
-                    {(stats
-                      ? stats.effectiveExaggeration
-                      : settings.verticalExaggeration
-                    ).toFixed(2)}×
-                    {stats?.reliefCapped ? ' (max)' : ''}
+                  <span className="field-value-group">
+                    <span className="field-value">
+                      {currentExag.toFixed(2)}×
+                      {stats?.reliefCapped ? ' (max)' : ''}
+                    </span>
+                    {renderSaveBtn(
+                      'verticalExaggeration',
+                      'vertical exaggeration',
+                      savedDefaults.verticalExaggeration !== undefined
+                        ? Math.abs(currentExag - savedDefaults.verticalExaggeration) < 0.01
+                        : Boolean(stats && Math.abs(currentExag - stats.recommendedExaggeration) < 0.01),
+                      savedDefaults.verticalExaggeration !== undefined,
+                      { verticalExaggeration: currentExag }
+                    )}
                   </span>
                 </div>
                 <input
@@ -552,16 +734,25 @@ export function ControlSidebar({
                   <span className="field-label">Flatten water</span>
                   <span className="field-hint">Level flat pockets below elevation</span>
                 </div>
-                <button
-                  type="button"
-                  id="toggle-water-flatten"
-                  role="switch"
-                  aria-checked={settings.flattenWater}
-                  className={`toggle-switch ${settings.flattenWater ? 'on' : ''}`}
-                  onClick={() => onSettingsChange({ flattenWater: !settings.flattenWater })}
-                >
-                  <span className="toggle-knob" />
-                </button>
+                <div className="toggle-controls-group">
+                  {renderSaveBtn(
+                    'flattenWater',
+                    'flatten water',
+                    settings.flattenWater === effective.settings.flattenWater,
+                    savedDefaults.flattenWater !== undefined,
+                    { flattenWater: settings.flattenWater }
+                  )}
+                  <button
+                    type="button"
+                    id="toggle-water-flatten"
+                    role="switch"
+                    aria-checked={settings.flattenWater}
+                    className={`toggle-switch ${settings.flattenWater ? 'on' : ''}`}
+                    onClick={() => onSettingsChange({ flattenWater: !settings.flattenWater })}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
               </div>
 
               {settings.flattenWater && (
@@ -571,7 +762,16 @@ export function ControlSidebar({
                       <label htmlFor="slider-water-level" className="field-label">
                         Water elevation
                       </label>
-                      <span className="field-value">{settings.waterLevelM} m</span>
+                      <span className="field-value-group">
+                        <span className="field-value">{settings.waterLevelM} m</span>
+                        {renderSaveBtn(
+                          'waterLevelM',
+                          'water elevation',
+                          settings.waterLevelM === effective.settings.waterLevelM,
+                          savedDefaults.waterLevelM !== undefined,
+                          { waterLevelM: Math.round(settings.waterLevelM) }
+                        )}
+                      </span>
                     </div>
                     <input
                       id="slider-water-level"
@@ -589,7 +789,16 @@ export function ControlSidebar({
                       <label htmlFor="slider-water-drop" className="field-label">
                         Shoreline step
                       </label>
-                      <span className="field-value">{settings.waterDropMm.toFixed(1)} mm</span>
+                      <span className="field-value-group">
+                        <span className="field-value">{settings.waterDropMm.toFixed(1)} mm</span>
+                        {renderSaveBtn(
+                          'waterDropMm',
+                          'shoreline step',
+                          Math.abs(settings.waterDropMm - effective.settings.waterDropMm) < 0.01,
+                          savedDefaults.waterDropMm !== undefined,
+                          { waterDropMm: Number(settings.waterDropMm.toFixed(1)) }
+                        )}
+                      </span>
                     </div>
                     <input
                       id="slider-water-drop"
@@ -634,24 +843,42 @@ export function ControlSidebar({
                   <span className="field-label">Engraved label plaque</span>
                   <span className="field-hint">Flat raised or recessed strip at bottom</span>
                 </div>
-                <button
-                  type="button"
-                  id="toggle-bottom-label"
-                  role="switch"
-                  aria-checked={settings.labelEnabled}
-                  className={`toggle-switch ${settings.labelEnabled ? 'on' : ''}`}
-                  onClick={() => onSettingsChange({ labelEnabled: !settings.labelEnabled })}
-                >
-                  <span className="toggle-knob" />
-                </button>
+                <div className="toggle-controls-group">
+                  {renderSaveBtn(
+                    'labelEnabled',
+                    'engraved label plaque',
+                    settings.labelEnabled === effective.settings.labelEnabled,
+                    savedDefaults.labelEnabled !== undefined,
+                    { labelEnabled: settings.labelEnabled }
+                  )}
+                  <button
+                    type="button"
+                    id="toggle-bottom-label"
+                    role="switch"
+                    aria-checked={settings.labelEnabled}
+                    className={`toggle-switch ${settings.labelEnabled ? 'on' : ''}`}
+                    onClick={() => onSettingsChange({ labelEnabled: !settings.labelEnabled })}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
               </div>
 
               {settings.labelEnabled && (
                 <>
                   <div className="field-row">
-                    <label htmlFor="input-label-text" className="field-label">
-                      Label text
-                    </label>
+                    <div className="field-label-row">
+                      <label htmlFor="input-label-text" className="field-label">
+                        Label text
+                      </label>
+                      {renderSaveBtn(
+                        'labelText',
+                        'label text',
+                        settings.labelText === effective.settings.labelText,
+                        savedDefaults.labelText !== undefined,
+                        { labelText: settings.labelText.slice(0, 36) }
+                      )}
+                    </div>
                     <input
                       id="input-label-text"
                       type="text"
@@ -664,7 +891,16 @@ export function ControlSidebar({
                   </div>
 
                   <div className="field-row">
-                    <span className="field-label">Font</span>
+                    <div className="field-label-row">
+                      <span className="field-label">Font</span>
+                      {renderSaveBtn(
+                        'labelFont',
+                        'label font',
+                        settings.labelFont === effective.settings.labelFont,
+                        savedDefaults.labelFont !== undefined,
+                        { labelFont: settings.labelFont }
+                      )}
+                    </div>
                     <div className="source-grid">
                       {(Object.keys(LABEL_FONTS) as LabelFontId[]).map((fontId) => (
                         <button
@@ -686,7 +922,16 @@ export function ControlSidebar({
                       <label htmlFor="slider-label-size" className="field-label">
                         Text size
                       </label>
-                      <span className="field-value">{settings.labelFontSizeMm.toFixed(1)} mm</span>
+                      <span className="field-value-group">
+                        <span className="field-value">{settings.labelFontSizeMm.toFixed(1)} mm</span>
+                        {renderSaveBtn(
+                          'labelFontSizeMm',
+                          'label text size',
+                          Math.abs(settings.labelFontSizeMm - effective.settings.labelFontSizeMm) < 0.01,
+                          savedDefaults.labelFontSizeMm !== undefined,
+                          { labelFontSizeMm: Number(settings.labelFontSizeMm.toFixed(1)) }
+                        )}
+                      </span>
                     </div>
                     <input
                       id="slider-label-size"
@@ -707,8 +952,17 @@ export function ControlSidebar({
                       <label htmlFor="slider-label-height" className="field-label">
                         Plaque height
                       </label>
-                      <span className="field-value">
-                        {settings.labelPlateHeightMm.toFixed(1)} mm
+                      <span className="field-value-group">
+                        <span className="field-value">
+                          {settings.labelPlateHeightMm.toFixed(1)} mm
+                        </span>
+                        {renderSaveBtn(
+                          'labelPlateHeightMm',
+                          'plaque height',
+                          Math.abs(settings.labelPlateHeightMm - effective.settings.labelPlateHeightMm) < 0.01,
+                          savedDefaults.labelPlateHeightMm !== undefined,
+                          { labelPlateHeightMm: Number(settings.labelPlateHeightMm.toFixed(1)) }
+                        )}
                       </span>
                     </div>
                     <input
@@ -733,8 +987,17 @@ export function ControlSidebar({
                       <label htmlFor="slider-label-depth" className="field-label">
                         Engrave depth
                       </label>
-                      <span className="field-value">
-                        {settings.labelEngraveDepthMm.toFixed(1)} mm
+                      <span className="field-value-group">
+                        <span className="field-value">
+                          {settings.labelEngraveDepthMm.toFixed(1)} mm
+                        </span>
+                        {renderSaveBtn(
+                          'labelEngraveDepthMm',
+                          'engrave depth',
+                          Math.abs(settings.labelEngraveDepthMm - effective.settings.labelEngraveDepthMm) < 0.01,
+                          savedDefaults.labelEngraveDepthMm !== undefined,
+                          { labelEngraveDepthMm: Number(settings.labelEngraveDepthMm.toFixed(1)) }
+                        )}
                       </span>
                     </div>
                     <input
@@ -756,8 +1019,8 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 5. Shop-only CNC settings */}
-        {appMode === 'shop' && (
+        {/* 5. Admin-only CNC settings */}
+        {isAdmin && (
           <div className="control-section">
             <button
               type="button"
@@ -777,44 +1040,37 @@ export function ControlSidebar({
 
             {openSections.cncShop && (
               <div className="section-body">
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    id="shape-square-lock"
-                    className={`secondary-btn ${settings.lockSquare ? 'active' : ''}`}
-                    onClick={() => onToggleLockSquare(true)}
-                  >
-                    <Square size={14} strokeWidth={1.6} />
-                    Square 1:1
-                  </button>
-                  <button
-                    type="button"
-                    id="shape-free-rect"
-                    className={`secondary-btn ${!settings.lockSquare ? 'active' : ''}`}
-                    onClick={() => onToggleLockSquare(false)}
-                  >
-                    <Maximize2 size={14} strokeWidth={1.6} />
-                    Free rect
-                  </button>
-                </div>
-
                 <div className="field-row">
                   <div className="field-label-row">
-                    <label htmlFor="slider-output-size" className="field-label">
-                      Stock size
-                    </label>
-                    <span className="field-value">{settings.outputSizeMm} mm</span>
+                    <span className="field-label">Selection shape</span>
+                    {renderSaveBtn(
+                      'lockSquare',
+                      'selection shape lock',
+                      settings.lockSquare === effective.settings.lockSquare,
+                      savedDefaults.lockSquare !== undefined,
+                      { lockSquare: settings.lockSquare }
+                    )}
                   </div>
-                  <input
-                    id="slider-output-size"
-                    type="range"
-                    className="studio-slider"
-                    min={80}
-                    max={300}
-                    step={5}
-                    value={settings.outputSizeMm}
-                    onChange={(e) => onSettingsChange({ outputSizeMm: Number(e.target.value) })}
-                  />
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      id="shape-square-lock"
+                      className={`secondary-btn ${settings.lockSquare ? 'active' : ''}`}
+                      onClick={() => onToggleLockSquare(true)}
+                    >
+                      <Square size={14} strokeWidth={1.6} />
+                      {isSquareStock ? 'Square 1:1' : 'Match stock'}
+                    </button>
+                    <button
+                      type="button"
+                      id="shape-free-rect"
+                      className={`secondary-btn ${!settings.lockSquare ? 'active' : ''}`}
+                      onClick={() => onToggleLockSquare(false)}
+                    >
+                      <Maximize2 size={14} strokeWidth={1.6} />
+                      Free rect
+                    </button>
+                  </div>
                 </div>
 
                 <div className="field-row">
@@ -822,7 +1078,16 @@ export function ControlSidebar({
                     <label htmlFor="slider-max-relief" className="field-label">
                       Max relief cap
                     </label>
-                    <span className="field-value">{settings.maxReliefMm.toFixed(1)} mm</span>
+                    <span className="field-value-group">
+                      <span className="field-value">{settings.maxReliefMm.toFixed(1)} mm</span>
+                      {renderSaveBtn(
+                        'maxReliefMm',
+                        'max relief cap',
+                        Math.abs(settings.maxReliefMm - effective.settings.maxReliefMm) < 0.01,
+                        savedDefaults.maxReliefMm !== undefined,
+                        { maxReliefMm: Number(settings.maxReliefMm.toFixed(1)) }
+                      )}
+                    </span>
                   </div>
                   <input
                     id="slider-max-relief"
@@ -841,7 +1106,16 @@ export function ControlSidebar({
                     <label htmlFor="slider-base-thickness" className="field-label">
                       Base thickness
                     </label>
-                    <span className="field-value">{settings.baseThicknessMm.toFixed(1)} mm</span>
+                    <span className="field-value-group">
+                      <span className="field-value">{settings.baseThicknessMm.toFixed(1)} mm</span>
+                      {renderSaveBtn(
+                        'baseThicknessMm',
+                        'base thickness',
+                        Math.abs(settings.baseThicknessMm - effective.settings.baseThicknessMm) < 0.01,
+                        savedDefaults.baseThicknessMm !== undefined,
+                        { baseThicknessMm: Number(settings.baseThicknessMm.toFixed(1)) }
+                      )}
+                    </span>
                   </div>
                   <input
                     id="slider-base-thickness"
@@ -860,7 +1134,16 @@ export function ControlSidebar({
                     <label htmlFor="slider-resolution" className="field-label">
                       STL resolution
                     </label>
-                    <span className="field-value">{settings.meshResolution} pts</span>
+                    <span className="field-value-group">
+                      <span className="field-value">{settings.meshResolution} pts</span>
+                      {renderSaveBtn(
+                        'meshResolution',
+                        'STL resolution',
+                        settings.meshResolution === effective.settings.meshResolution,
+                        savedDefaults.meshResolution !== undefined,
+                        { meshResolution: settings.meshResolution }
+                      )}
+                    </span>
                   </div>
                   <input
                     id="slider-resolution"
@@ -879,8 +1162,17 @@ export function ControlSidebar({
                     <label htmlFor="slider-smoothing" className="field-label">
                       DEM smoothing
                     </label>
-                    <span className="field-value">
-                      {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
+                    <span className="field-value-group">
+                      <span className="field-value">
+                        {settings.smoothingPasses === 0 ? 'Off' : `${settings.smoothingPasses}×`}
+                      </span>
+                      {renderSaveBtn(
+                        'smoothingPasses',
+                        'DEM smoothing',
+                        settings.smoothingPasses === effective.settings.smoothingPasses,
+                        savedDefaults.smoothingPasses !== undefined,
+                        { smoothingPasses: settings.smoothingPasses }
+                      )}
                     </span>
                   </div>
                   <input
@@ -893,6 +1185,32 @@ export function ControlSidebar({
                     value={settings.smoothingPasses}
                     onChange={(e) => onSettingsChange({ smoothingPasses: Number(e.target.value) })}
                   />
+                </div>
+
+                <div className="toggle-row">
+                  <div className="toggle-label-group">
+                    <span className="field-label">Auto-despike</span>
+                    <span className="field-hint">Remove isolated LiDAR spikes &amp; pits</span>
+                  </div>
+                  <div className="toggle-controls-group">
+                    {renderSaveBtn(
+                      'autoDespike',
+                      'auto-despike',
+                      settings.autoDespike === effective.settings.autoDespike,
+                      savedDefaults.autoDespike !== undefined,
+                      { autoDespike: settings.autoDespike }
+                    )}
+                    <button
+                      type="button"
+                      id="sidebar-toggle-despike"
+                      role="switch"
+                      aria-checked={settings.autoDespike}
+                      className={`toggle-switch ${settings.autoDespike ? 'on' : ''}`}
+                      onClick={() => onSettingsChange({ autoDespike: !settings.autoDespike })}
+                    >
+                      <span className="toggle-knob" />
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -920,7 +1238,7 @@ export function ControlSidebar({
               </div>
             </div>
 
-            {appMode === 'shop' && (
+            {isAdmin && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span className="watertight-pill">
                   <CheckCircle2 size={14} strokeWidth={1.6} />

@@ -1,3 +1,4 @@
+import { getStockDimsMm } from '../defaults';
 import type { CustomerOrder, GeoBounds, GpxStyle, ModelSettings, WoodSpeciesId } from '../types';
 
 export interface OrderConfigFile {
@@ -62,6 +63,7 @@ export function parseOrderConfigText(text: string): CustomerOrder {
 
 /** Generate a clean, printable CNC shop job sheet (.txt) for a customer order */
 export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number, actualReliefMm?: number): void {
+  const stockDims = getStockDimsMm(order.settings);
   const lines = [
     `================================================`,
     `TOPOFORGE CNC WOOD CARVING — SHOP JOB SHEET`,
@@ -81,7 +83,7 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
     `  Location:      ${order.locationLabel}`,
     `  Wood Species:  ${order.woodSpecies.toUpperCase()}`,
     `  Display Frame: ${order.settings.shadowboxFrame ? 'YES — Black Shadowbox Frame (white mat)' : 'NO — Unframed wood block'}`,
-    `  Stock Size:    ${order.settings.outputSizeMm} x ${order.settings.outputSizeMm} mm`,
+    `  Stock Size:    ${stockDims.widthMm} x ${stockDims.depthMm} mm`,
     `  Base Thickness:${order.settings.baseThicknessMm} mm`,
     `  Max Relief Cap:${order.settings.maxReliefMm} mm`,
     ...(actualReliefMm !== undefined ? [`  Actual Relief: ${actualReliefMm.toFixed(1)} mm`] : []),
@@ -146,6 +148,8 @@ export interface SharedDesignDraft {
   gd: number;
   gsm?: number;
   rot?: number;
+  sw?: number; // stock width mm
+  sd?: number; // stock depth mm
   le?: boolean;
   lt?: string;
   lf?: 'sans' | 'serif' | 'slab' | 'mono';
@@ -160,6 +164,7 @@ export function encodeDesignUrl(
   woodSpecies: WoodSpeciesId,
   settings: ModelSettings
 ): string {
+  const stockDims = getStockDimsMm(settings);
   const draft: SharedDesignDraft = {
     l: locationLabel,
     b: [
@@ -176,6 +181,9 @@ export function encodeDesignUrl(
     gd: Number(settings.gpxDepthMm.toFixed(1)),
     gsm: settings.gpxSmoothing,
     ...(settings.rotationDeg ? { rot: Math.round(settings.rotationDeg) } : {}),
+    ...(stockDims.widthMm !== 135 || stockDims.depthMm !== 135
+      ? { sw: stockDims.widthMm, sd: stockDims.depthMm }
+      : {}),
     ...(settings.labelEnabled
       ? {
           le: true,

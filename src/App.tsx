@@ -15,15 +15,33 @@ import {
   adminImportOrder,
   adminListOrders,
   adminLogout,
+  adminResetDefaults,
+  adminSaveDefaults,
   adminUpdateOrder,
   fetchEtsyConfig,
+  fetchFeatureDefaults,
   fetchPublicOrderStatus,
   fetchStoreConfig,
   submitDirectCheckout,
   submitEtsyDesign,
 } from './core/api/client';
+import {
+  clearStaticDefaults,
+  computePrintDimsMm,
+  getEffectiveDefaults,
+  getStockDimsMm,
+  loadStaticDefaults,
+  saveStaticDefaultsPatch,
+  type SavedFeatureDefaults,
+} from './core/defaults';
 import { compositeElevationProvider } from './core/elevation/CompositeElevationProvider';
-import { FAMOUS_PLACES, makeBoundsSquare, mergeBounds, padBounds } from './core/geo';
+import {
+  boundsDimensionsMeters,
+  FAMOUS_PLACES,
+  fitBoundsToAspect,
+  mergeBounds,
+  padBounds,
+} from './core/geo';
 import { getCircumscribedBounds, resampleRotatedGrid } from './core/geoRotation';
 import { parseGpxText } from './core/gpx/parseGpx';
 import { SAMPLE_RUNDLE_GPX } from './core/gpx/sampleGpx';
@@ -62,43 +80,23 @@ import type {
 
 const FAST_PREVIEW_SAMPLES = 120;
 const FULL_PREVIEW_SAMPLES = 350;
-const PRODUCTION_STL_SAMPLES = 400;
-
-const INITIAL_SETTINGS: ModelSettings = {
-  outputSizeMm: 135,
-  baseThicknessMm: 6,
-  maxReliefMm: 15.5,
-  verticalExaggeration: 1.8,
-  meshResolution: PRODUCTION_STL_SAMPLES,
-  smoothingPasses: 0,
-  autoDespike: false,
-  lockSquare: true,
-  rotationDeg: 0,
-  gpxStyle: 'raised',
-  gpxWidthMm: 2.0,
-  gpxDepthMm: 2.0,
-  gpxSmoothing: 1,
-  labelEnabled: false,
-  labelText: '',
-  labelFont: 'sans',
-  labelFontSizeMm: 7.5,
-  labelPlateHeightMm: 5.0,
-  labelEngraveDepthMm: 1.0,
-  shadowboxFrame: true,
-  frameEnabled: false,
-  frameWidthMm: 9,
-  frameHeightMm: 15.5,
-  flattenWater: false,
-  waterLevelM: 0,
-  waterDropMm: 0.8,
-  contourLines: false,
-  contourIntervalM: 100,
-  contourHeightMm: 0.5,
-};
 
 type MobileStep = 'map' | 'customize' | 'preview';
 
 export function App() {
+  // Initial defaults: static builds read synchronously from localStorage; hosted builds start
+  // with factory defaults and hydrate saved admin overrides from GET /api/defaults.
+  const [initialBundle] = useState(() => {
+    const saved = IS_STATIC_SITE ? loadStaticDefaults() : {};
+    const eff = getEffectiveDefaults(saved);
+    const stock = getStockDimsMm(eff.settings);
+    const startBounds =
+      eff.settings.lockSquare && stock.widthMm !== stock.depthMm
+        ? fitBoundsToAspect(FAMOUS_PLACES[0].bounds, stock.widthMm / stock.depthMm)
+        : FAMOUS_PLACES[0].bounds;
+    return { saved, eff, startBounds };
+  });
+
   // Admin authentication state:
   // - On ADMIN build: verified via server HttpOnly session cookie (/api/admin/me)
   // - On STATIC build (GitHub Pages): unlocked via #shop hash + passcode
@@ -119,17 +117,26 @@ export function App() {
       ? 'shop'
       : 'customer';
 
-  const [liveBounds, setLiveBounds] = useState<GeoBounds>(FAMOUS_PLACES[0].bounds);
-  const [committedBounds, setCommittedBounds] = useState<GeoBounds>(FAMOUS_PLACES[0].bounds);
+  const [savedDefaults, setSavedDefaults] = useState<SavedFeatureDefaults>(initialBundle.saved);
+  const [savingDefaultKey, setSavingDefaultKey] = useState<string | null>(null);
+  const [recentlySavedKey, setRecentlySavedKey] = useState<string | null>(null);
+  const [defaultsError, setDefaultsError] = useState<string | null>(null);
+
+  const [liveBounds, setLiveBounds] = useState<GeoBounds>(initialBundle.startBounds);
+  const [committedBounds, setCommittedBounds] = useState<GeoBounds>(initialBundle.startBounds);
   const [locationLabel, setLocationLabel] = useState<string>(FAMOUS_PLACES[0].name);
   const [fitRequestVersion, setFitRequestVersion] = useState(0);
 
-  const [settings, setSettings] = useState<ModelSettings>(INITIAL_SETTINGS);
-  const [woodSpecies, setWoodSpecies] = useState<WoodSpeciesId>('walnut');
-  const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>('neutral');
+  const [settings, setSettings] = useState<ModelSettings>(initialBundle.eff.settings);
+  const [woodSpecies, setWoodSpecies] = useState<WoodSpeciesId>(initialBundle.eff.woodSpecies);
+  const [materialMode, setMaterialMode] = useState<PreviewMaterialMode>(
+    initialBundle.eff.materialMode
+  );
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('fast');
-  const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>('auto');
-  const [basemap, setBasemap] = useState<BasemapId>('esri-topo');
+  const [elevationPref, setElevationPref] = useState<ElevationSourcePreference>(
+    initialBundle.eff.elevationPref
+  );
+  const [basemap, setBasemap] = useState<BasemapId>(initialBundle.eff.basemap);
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [mobileStep, setMobileStep] = useState<MobileStep>('map');
 
@@ -178,8 +185,124 @@ export function App() {
   const prevGeoRef = useRef<SolidTerrainModel['previewGeometry'] | null>(null);
   const snapshotCaptureRef = useRef<(() => string | undefined) | null>(null);
   const detailedSnapshotRef = useRef<(() => string | undefined) | null>(null);
-  /** Auto-targets 13mm relief (min 1.0x or closest possible) whenever a new map area loads */
-  const autoApplyExagRef = useRef<boolean>(true);
+  /** Auto-targets 13mm relief (min 1.0x or closest possible) unless a saved default exaggeration exists */
+  const autoApplyExagRef = useRef<boolean>(!initialBundle.eff.hasSavedVerticalExaggeration);
+  /** Tracks keys edited by the user, shared link, or loaded order so async default hydration never overwrites them */
+  const userDirtyKeysRef = useRef<Set<string>>(new Set());
+  const recentlySavedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recentlySavedTimerRef.current !== null) {
+        window.clearTimeout(recentlySavedTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Hydrate saved admin defaults on hosted builds (design, shop, and admin)
+  useEffect(() => {
+    if (IS_STATIC_SITE) return;
+    let cancelled = false;
+    fetchFeatureDefaults()
+      .then((res) => {
+        if (cancelled) return;
+        const incoming = res.defaults || {};
+        setSavedDefaults(incoming);
+        const eff = getEffectiveDefaults(incoming);
+        const dirty = userDirtyKeysRef.current;
+
+        if (!dirty.has('woodSpecies') && incoming.woodSpecies !== undefined) {
+          setWoodSpecies(eff.woodSpecies);
+        }
+        if (
+          !dirty.has('materialMode') &&
+          (incoming.neutralPreview !== undefined || incoming.woodSpecies !== undefined)
+        ) {
+          const targetNeutral =
+            dirty.has('neutralPreview') ? undefined : eff.neutralPreview;
+          if (targetNeutral !== undefined) {
+            setMaterialMode(targetNeutral ? 'neutral' : eff.woodSpecies);
+          }
+        }
+        if (!dirty.has('elevationPref') && incoming.elevationPref !== undefined) {
+          setElevationPref(eff.elevationPref);
+        }
+        if (!dirty.has('basemap') && incoming.basemap !== undefined) {
+          setBasemap(eff.basemap);
+        }
+
+        if (incoming.verticalExaggeration !== undefined && !dirty.has('verticalExaggeration')) {
+          autoApplyExagRef.current = false;
+        }
+
+        const settingsPatch: Partial<ModelSettings> = {};
+        if (!dirty.has('outputSizeMm') && incoming.outputSizeMm !== undefined) {
+          settingsPatch.outputSizeMm = eff.settings.outputSizeMm;
+          if (!dirty.has('outputDepthMm')) {
+            settingsPatch.outputDepthMm = eff.settings.outputDepthMm;
+          }
+        }
+        if (!dirty.has('outputDepthMm') && incoming.outputDepthMm !== undefined) {
+          settingsPatch.outputDepthMm = eff.settings.outputDepthMm;
+        }
+        const scalarKeys: Array<keyof SavedFeatureDefaults & keyof ModelSettings> = [
+          'baseThicknessMm',
+          'maxReliefMm',
+          'verticalExaggeration',
+          'meshResolution',
+          'smoothingPasses',
+          'autoDespike',
+          'lockSquare',
+          'rotationDeg',
+          'gpxWidthMm',
+          'gpxDepthMm',
+          'gpxSmoothing',
+          'labelEnabled',
+          'labelText',
+          'labelFont',
+          'labelFontSizeMm',
+          'labelPlateHeightMm',
+          'labelEngraveDepthMm',
+          'shadowboxFrame',
+          'flattenWater',
+          'waterLevelM',
+          'waterDropMm',
+        ];
+        for (const k of scalarKeys) {
+          if (!dirty.has(k) && incoming[k] !== undefined) {
+            (settingsPatch as Record<string, unknown>)[k] = eff.settings[k];
+          }
+        }
+
+        if (Object.keys(settingsPatch).length > 0) {
+          setSettings((prev) => ({ ...prev, ...settingsPatch }));
+        }
+
+        if (
+          !dirty.has('bounds') &&
+          !dirty.has('lockSquare') &&
+          (incoming.outputSizeMm !== undefined ||
+            incoming.outputDepthMm !== undefined ||
+            incoming.lockSquare !== undefined)
+        ) {
+          const effStock = getStockDimsMm(eff.settings);
+          if (eff.settings.lockSquare && effStock.widthMm !== effStock.depthMm) {
+            const fitted = fitBoundsToAspect(
+              FAMOUS_PLACES[0].bounds,
+              effStock.widthMm / effStock.depthMm
+            );
+            setLiveBounds(fitted);
+            setCommittedBounds(fitted);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore offline/network errors; fall back to factory defaults
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const refreshAdminOrders = useCallback(async () => {
     if (!IS_ADMIN_SITE) return;
@@ -261,6 +384,26 @@ export function App() {
       const shared = decodeDesignFromHash(h);
       if (shared) {
         autoApplyExagRef.current = false;
+        const dirty = userDirtyKeysRef.current;
+        dirty.add('bounds');
+        dirty.add('woodSpecies');
+        dirty.add('materialMode');
+        dirty.add('neutralPreview');
+        dirty.add('shadowboxFrame');
+        dirty.add('verticalExaggeration');
+        dirty.add('gpxWidthMm');
+        dirty.add('gpxDepthMm');
+        if (shared.gsm !== undefined) dirty.add('gpxSmoothing');
+        if (shared.rot !== undefined) dirty.add('rotationDeg');
+        if (shared.sw !== undefined) dirty.add('outputSizeMm');
+        if (shared.sd !== undefined) dirty.add('outputDepthMm');
+        if (shared.le !== undefined) dirty.add('labelEnabled');
+        if (shared.lt !== undefined) dirty.add('labelText');
+        if (shared.lf !== undefined) dirty.add('labelFont');
+        if (shared.ls !== undefined) dirty.add('labelFontSizeMm');
+        if (shared.lh !== undefined) dirty.add('labelPlateHeightMm');
+        if (shared.ld !== undefined) dirty.add('labelEngraveDepthMm');
+
         const [north, south, east, west] = shared.b;
         const b: GeoBounds = { north, south, east, west };
         setLocationLabel(shared.l || 'Shared Location');
@@ -277,6 +420,11 @@ export function App() {
           gpxDepthMm: shared.gd,
           ...(shared.gsm !== undefined ? { gpxSmoothing: shared.gsm } : {}),
           ...(shared.rot !== undefined ? { rotationDeg: shared.rot } : {}),
+          ...(shared.sw !== undefined
+            ? { outputSizeMm: shared.sw, outputDepthMm: shared.sd ?? shared.sw }
+            : shared.sd !== undefined
+              ? { outputDepthMm: shared.sd }
+              : {}),
           ...(shared.le !== undefined ? { labelEnabled: shared.le } : {}),
           ...(shared.lt !== undefined ? { labelText: shared.lt } : {}),
           ...(shared.lf !== undefined ? { labelFont: shared.lf } : {}),
@@ -377,12 +525,19 @@ export function App() {
 
     const timer = window.setTimeout(async () => {
       try {
+        const stockDims = getStockDimsMm(settings);
+        const { printWidthMm } = computePrintDimsMm(
+          elevationGrid.widthMeters,
+          elevationGrid.heightMeters,
+          stockDims.widthMm,
+          stockDims.depthMm
+        );
         const labelData = settings.labelEnabled
           ? await buildVectorLabelData({
               text: settings.labelText,
               font: settings.labelFont,
               fontSizeMm: settings.labelFontSizeMm,
-              printWidthMm: settings.outputSizeMm,
+              printWidthMm,
               highRes: previewQuality === 'full',
             })
           : null;
@@ -452,6 +607,11 @@ export function App() {
     setExportingStl(true);
     try {
       const { downloadBinaryStl, encodeBinaryStl } = await import('./core/mesh/exportStl');
+      const stockDims = getStockDimsMm(settings);
+      const stockLabel =
+        stockDims.widthMm === stockDims.depthMm
+          ? `${stockDims.widthMm}mm`
+          : `${stockDims.widthMm}x${stockDims.depthMm}mm`;
 
       let modelForExport = solidModel;
       if (
@@ -466,12 +626,19 @@ export function App() {
           elevationPref,
           settings.rotationDeg
         );
+        const boundDims = boundsDimensionsMeters(committedBounds);
+        const { printWidthMm } = computePrintDimsMm(
+          boundDims.widthMeters,
+          boundDims.heightMeters,
+          stockDims.widthMm,
+          stockDims.depthMm
+        );
         const prodLabelData = settings.labelEnabled
           ? await buildVectorLabelData({
               text: settings.labelText,
               font: settings.labelFont,
               fontSizeMm: settings.labelFontSizeMm,
-              printWidthMm: settings.outputSizeMm,
+              printWidthMm,
               highRes: true,
             })
           : null;
@@ -497,9 +664,9 @@ export function App() {
       const buffer = encodeBinaryStl(
         modelForExport.stlPositions,
         modelForExport.stlIndices,
-        `TopoForge CNC STL | ${locationLabel} | ${settings.outputSizeMm}mm`
+        `TopoForge CNC STL | ${locationLabel} | ${stockLabel}`
       );
-      downloadBinaryStl(buffer, `${prefix}${slug}-${settings.outputSizeMm}mm.stl`);
+      downloadBinaryStl(buffer, `${prefix}${slug}-${stockLabel}.stl`);
     } finally {
       setExportingStl(false);
     }
@@ -544,6 +711,9 @@ export function App() {
 
   const handleSettingsChange = useCallback(
     (patch: Partial<ModelSettings>) => {
+      for (const k of Object.keys(patch)) {
+        userDirtyKeysRef.current.add(k);
+      }
       if (patch.verticalExaggeration !== undefined) {
         autoApplyExagRef.current = false;
       }
@@ -558,32 +728,135 @@ export function App() {
     [locationLabel]
   );
 
+  const handleStockSizeChange = useCallback(
+    (widthMm: number, depthMm: number) => {
+      userDirtyKeysRef.current.add('outputSizeMm');
+      userDirtyKeysRef.current.add('outputDepthMm');
+      setSettings((prev) => ({
+        ...prev,
+        outputSizeMm: widthMm,
+        outputDepthMm: depthMm,
+      }));
+      if (settings.lockSquare && depthMm > 0) {
+        userDirtyKeysRef.current.add('bounds');
+        const fitted = fitBoundsToAspect(liveBounds, widthMm / depthMm);
+        setLiveBounds(fitted);
+        setCommittedBounds(fitted);
+        setPreviewQuality('fast');
+      }
+    },
+    [settings.lockSquare, liveBounds]
+  );
+
+  const handleSaveDefault = useCallback(
+    async (featureKey: string, patch: SavedFeatureDefaults) => {
+      if ((!IS_ADMIN_SITE && !IS_STATIC_SITE) || appMode !== 'shop') return;
+      setSavingDefaultKey(featureKey);
+      setDefaultsError(null);
+      try {
+        if (IS_ADMIN_SITE) {
+          const res = await adminSaveDefaults(patch);
+          setSavedDefaults(res.defaults);
+        } else if (IS_STATIC_SITE) {
+          const next = saveStaticDefaultsPatch(patch);
+          setSavedDefaults(next);
+        }
+        setRecentlySavedKey(featureKey);
+        if (recentlySavedTimerRef.current !== null) {
+          window.clearTimeout(recentlySavedTimerRef.current);
+        }
+        recentlySavedTimerRef.current = window.setTimeout(() => {
+          setRecentlySavedKey((prev) => (prev === featureKey ? null : prev));
+        }, 1600);
+      } catch (err) {
+        setDefaultsError((err as Error).message || 'Could not save default.');
+      } finally {
+        setSavingDefaultKey(null);
+      }
+    },
+    [appMode]
+  );
+
+  const handleResetDefaults = useCallback(async () => {
+    if ((!IS_ADMIN_SITE && !IS_STATIC_SITE) || appMode !== 'shop') return;
+    setSavingDefaultKey('__reset__');
+    setDefaultsError(null);
+    try {
+      if (IS_ADMIN_SITE) {
+        await adminResetDefaults();
+      } else if (IS_STATIC_SITE) {
+        clearStaticDefaults();
+      }
+      setSavedDefaults({});
+      if (!activeOrderId) {
+        const factory = getEffectiveDefaults({});
+        setSettings(factory.settings);
+        setWoodSpecies(factory.woodSpecies);
+        setMaterialMode(factory.materialMode);
+        setElevationPref(factory.elevationPref);
+        setBasemap(factory.basemap);
+        autoApplyExagRef.current = true;
+        if (factory.settings.lockSquare) {
+          const squared = fitBoundsToAspect(liveBounds, 1);
+          setLiveBounds(squared);
+          setCommittedBounds(squared);
+        }
+      }
+    } catch (err) {
+      setDefaultsError((err as Error).message || 'Could not reset defaults.');
+    } finally {
+      setSavingDefaultKey(null);
+    }
+  }, [appMode, activeOrderId, liveBounds]);
+
   const handleWoodSpeciesChange = useCallback((species: WoodSpeciesId) => {
+    userDirtyKeysRef.current.add('woodSpecies');
+    userDirtyKeysRef.current.add('materialMode');
+    userDirtyKeysRef.current.add('neutralPreview');
     setWoodSpecies(species);
     setMaterialMode(species);
   }, []);
 
   const handleMaterialModeChange = useCallback((mode: PreviewMaterialMode) => {
+    userDirtyKeysRef.current.add('materialMode');
+    userDirtyKeysRef.current.add('neutralPreview');
     setMaterialMode(mode);
     if (mode !== 'topo' && mode !== 'neutral') {
+      userDirtyKeysRef.current.add('woodSpecies');
       setWoodSpecies(mode);
     }
   }, []);
 
+  const handleElevationPrefChange = useCallback((pref: ElevationSourcePreference) => {
+    userDirtyKeysRef.current.add('elevationPref');
+    setElevationPref(pref);
+  }, []);
+
+  const handleBasemapChange = useCallback((nextBasemap: BasemapId) => {
+    userDirtyKeysRef.current.add('basemap');
+    setBasemap(nextBasemap);
+  }, []);
+
+  const activeStockDims = getStockDimsMm(settings);
+  const stockAspect = activeStockDims.widthMm / activeStockDims.depthMm;
+
   const handleToggleLockSquare = useCallback(
     (locked: boolean) => {
+      userDirtyKeysRef.current.add('lockSquare');
       setSettings((prev) => ({ ...prev, lockSquare: locked }));
       if (locked) {
-        const squared = makeBoundsSquare(liveBounds);
-        setLiveBounds(squared);
-        setCommittedBounds(squared);
+        userDirtyKeysRef.current.add('bounds');
+        const fitted = fitBoundsToAspect(liveBounds, stockAspect);
+        setLiveBounds(fitted);
+        setCommittedBounds(fitted);
         setPreviewQuality('fast');
       }
     },
-    [liveBounds]
+    [liveBounds, stockAspect]
   );
 
   const handleSelectLocation = useCallback((nextBounds: GeoBounds, label: string) => {
+    userDirtyKeysRef.current.add('bounds');
     autoApplyExagRef.current = true;
     setLocationLabel(label);
     setActiveOrderId(null);
@@ -593,19 +866,23 @@ export function App() {
     setFitRequestVersion((v) => v + 1);
   }, []);
 
-  const frameTracks = useCallback((targetTracks: GpxTrack[], square: boolean) => {
-    const merged = mergeBounds(targetTracks.map((t) => t.bounds));
-    if (!merged) return;
-    autoApplyExagRef.current = true;
-    const framed = padBounds(merged, 0.2, square);
-    setLiveBounds(framed);
-    setCommittedBounds(framed);
-    setPreviewQuality('fast');
-    setFitRequestVersion((v) => v + 1);
-    if (targetTracks.length === 1) {
-      setLocationLabel(targetTracks[0].name);
-    }
-  }, []);
+  const frameTracks = useCallback(
+    (targetTracks: GpxTrack[], lockRatio: boolean) => {
+      const merged = mergeBounds(targetTracks.map((t) => t.bounds));
+      if (!merged) return;
+      userDirtyKeysRef.current.add('bounds');
+      autoApplyExagRef.current = true;
+      const framed = padBounds(merged, 0.2, lockRatio ? stockAspect : false);
+      setLiveBounds(framed);
+      setCommittedBounds(framed);
+      setPreviewQuality('fast');
+      setFitRequestVersion((v) => v + 1);
+      if (targetTracks.length === 1) {
+        setLocationLabel(targetTracks[0].name);
+      }
+    },
+    [stockAspect]
+  );
 
   const handleAutoFrameGpx = useCallback(
     (trackId?: string) => {
@@ -832,11 +1109,22 @@ export function App() {
 
   const handleLoadOrder = useCallback((order: CustomerOrder) => {
     autoApplyExagRef.current = false;
+    const dirty = userDirtyKeysRef.current;
+    dirty.add('bounds');
+    dirty.add('woodSpecies');
+    dirty.add('materialMode');
+    dirty.add('neutralPreview');
+    for (const k of Object.keys(order.settings)) {
+      dirty.add(k);
+    }
+    const od = getStockDimsMm(order.settings);
+    dirty.add('outputSizeMm');
+    dirty.add('outputDepthMm');
     setActiveOrderId(order.id);
     setLocationLabel(order.locationLabel);
     setWoodSpecies(order.woodSpecies);
     setMaterialMode(order.woodSpecies);
-    setSettings({ ...order.settings });
+    setSettings({ ...order.settings, outputSizeMm: od.widthMm, outputDepthMm: od.depthMm });
     setTracks(order.tracks);
     setHealStrokes(order.healStrokes ?? []);
     setLiveBounds({ ...order.bounds });
@@ -937,13 +1225,14 @@ export function App() {
     (IS_STATIC_SITE && staticShopRequested && !adminAuthenticated);
 
   return (
-    <div className={`app-shell mobile-step-${mobileStep}`}>
+    <div className={`app-shell mobile-step-${mobileStep}${appMode === 'shop' ? ' admin-mode' : ''}`}>
       <HeaderBar
         appMode={appMode}
         viewMode={viewMode}
         stats={solidModel?.stats ?? null}
         storeConfig={storeConfig}
         lockSquare={settings.lockSquare}
+        stockAspect={stockAspect}
         canAct={Boolean(solidModel && !isLoading)}
         orderCount={orders.length}
         onViewModeChange={setViewMode}
@@ -1041,10 +1330,17 @@ export function App() {
           gpxError={gpxError}
           canAct={Boolean(solidModel && !isLoading)}
           activeOrderId={activeOrderId}
+          savedDefaults={savedDefaults}
+          savingDefaultKey={savingDefaultKey}
+          recentlySavedKey={recentlySavedKey}
+          defaultsError={defaultsError}
+          onSaveDefault={(key, patch) => void handleSaveDefault(key, patch)}
+          onResetDefaults={() => void handleResetDefaults()}
+          onStockSizeChange={handleStockSizeChange}
           onSettingsChange={handleSettingsChange}
           onWoodSpeciesChange={handleWoodSpeciesChange}
           onMaterialModeChange={handleMaterialModeChange}
-          onElevationPrefChange={setElevationPref}
+          onElevationPrefChange={handleElevationPrefChange}
           onToggleLockSquare={handleToggleLockSquare}
           onAutoFrameGpx={handleAutoFrameGpx}
           onUploadGpxFiles={handleUploadGpxFiles}
@@ -1058,16 +1354,22 @@ export function App() {
         <div className="viewport-stage">
           <MapPane
             bounds={liveBounds}
-            lockSquare={settings.lockSquare}
+            lockedAspect={settings.lockSquare ? stockAspect : null}
             rotationDeg={settings.rotationDeg}
             labelEnabled={settings.labelEnabled}
             basemap={basemap}
             tracks={tracks}
             fitRequestVersion={fitRequestVersion}
             visible={viewMode === 'split' || viewMode === 'map'}
-            onBasemapChange={setBasemap}
+            appMode={appMode}
+            savedDefaults={savedDefaults}
+            savingDefaultKey={savingDefaultKey}
+            recentlySavedKey={recentlySavedKey}
+            onSaveDefault={(key, patch) => void handleSaveDefault(key, patch)}
+            onBasemapChange={handleBasemapChange}
             onBoundsLiveChange={setLiveBounds}
             onBoundsCommit={(committed) => {
+              userDirtyKeysRef.current.add('bounds');
               setLiveBounds(committed);
               setCommittedBounds(committed);
               setPreviewQuality('fast');
@@ -1121,6 +1423,11 @@ export function App() {
         loading={isLoading}
         statusMessage={statusMsg}
         error={demError}
+        savedDefaults={savedDefaults}
+        savingDefaultKey={savingDefaultKey}
+        recentlySavedKey={recentlySavedKey}
+        onSaveDefault={(key, patch) => void handleSaveDefault(key, patch)}
+        onStockSizeChange={handleStockSizeChange}
         onBackToMap={handleCloseDetailedView}
         onSettingsChange={handleSettingsChange}
         onWoodSpeciesChange={handleWoodSpeciesChange}

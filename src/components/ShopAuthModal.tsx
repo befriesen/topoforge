@@ -3,10 +3,10 @@ import { Lock, X } from 'lucide-react';
 import { adminLogin } from '../core/api/client';
 import { IS_ADMIN_SITE } from '../core/siteMode';
 
-// Fallback SHA-256 of default passcode ("ben") used ONLY on static GitHub Pages builds
+// Fallback SHA-256 passcode hash used ONLY on static GitHub Pages builds
 const STATIC_PASSCODE_HASH =
   (import.meta.env.VITE_SHOP_PASSCODE_HASH as string | undefined) ||
-  '6700869c8ff7480e34a70a708b028700dbaa3a033b5652b903afe89f49a31456';
+  '2d49ad28d6d3c669cea1887d641723023b80f9837057ea391d0797f1dfb95cd6';
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
