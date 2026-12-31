@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Link2, Unlink2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { MAX_STOCK_MM, MIN_STOCK_MM } from '../core/defaults';
 
 interface StockSizeControlProps {
@@ -19,82 +18,89 @@ export function StockSizeControl({
   depthMm,
   onChange,
 }: StockSizeControlProps) {
-  const [linked, setLinked] = useState(widthMm === depthMm);
   const [wDraft, setWDraft] = useState(String(widthMm));
   const [dDraft, setDDraft] = useState(String(depthMm));
+  const focusedFieldRef = useRef<'w' | 'd' | null>(null);
+  const wTimerRef = useRef<number | null>(null);
+  const dTimerRef = useRef<number | null>(null);
+  const latestDimsRef = useRef({ widthMm, depthMm, onChange });
+  latestDimsRef.current = { widthMm, depthMm, onChange };
 
   useEffect(() => {
-    setWDraft(String(widthMm));
+    if (focusedFieldRef.current !== 'w') {
+      setWDraft(String(widthMm));
+    }
   }, [widthMm]);
 
   useEffect(() => {
-    setDDraft(String(depthMm));
+    if (focusedFieldRef.current !== 'd') {
+      setDDraft(String(depthMm));
+    }
   }, [depthMm]);
 
   useEffect(() => {
-    if (widthMm !== depthMm) {
-      setLinked(false);
-    }
-  }, [widthMm, depthMm]);
-
-  const handleToggleLink = () => {
-    const nextLinked = !linked;
-    setLinked(nextLinked);
-    if (nextLinked && widthMm !== depthMm) {
-      onChange(widthMm, widthMm);
-    }
-  };
+    return () => {
+      if (wTimerRef.current !== null) window.clearTimeout(wTimerRef.current);
+      if (dTimerRef.current !== null) window.clearTimeout(dTimerRef.current);
+    };
+  }, []);
 
   const handleWidthDraft = (raw: string) => {
     setWDraft(raw);
+    if (wTimerRef.current !== null) {
+      window.clearTimeout(wTimerRef.current);
+      wTimerRef.current = null;
+    }
     const num = Number(raw);
     if (raw.trim() !== '' && Number.isFinite(num) && num >= MIN_STOCK_MM && num <= MAX_STOCK_MM) {
       const nextW = Math.round(num);
-      onChange(nextW, linked ? nextW : depthMm);
+      wTimerRef.current = window.setTimeout(() => {
+        wTimerRef.current = null;
+        latestDimsRef.current.onChange(nextW, latestDimsRef.current.depthMm);
+      }, 350);
     }
   };
 
   const handleDepthDraft = (raw: string) => {
     setDDraft(raw);
+    if (dTimerRef.current !== null) {
+      window.clearTimeout(dTimerRef.current);
+      dTimerRef.current = null;
+    }
     const num = Number(raw);
     if (raw.trim() !== '' && Number.isFinite(num) && num >= MIN_STOCK_MM && num <= MAX_STOCK_MM) {
       const nextD = Math.round(num);
-      onChange(linked ? nextD : widthMm, nextD);
+      dTimerRef.current = window.setTimeout(() => {
+        dTimerRef.current = null;
+        latestDimsRef.current.onChange(latestDimsRef.current.widthMm, nextD);
+      }, 350);
     }
   };
 
   const commitWidth = () => {
+    if (wTimerRef.current !== null) {
+      window.clearTimeout(wTimerRef.current);
+      wTimerRef.current = null;
+    }
     const num = Number(wDraft);
     const nextW = Number.isFinite(num) && wDraft.trim() !== '' ? clampDim(num) : widthMm;
     setWDraft(String(nextW));
-    const nextD = linked ? nextW : depthMm;
-    if (nextW !== widthMm || nextD !== depthMm) {
-      onChange(nextW, nextD);
+    if (nextW !== widthMm) {
+      onChange(nextW, depthMm);
     }
   };
 
   const commitDepth = () => {
+    if (dTimerRef.current !== null) {
+      window.clearTimeout(dTimerRef.current);
+      dTimerRef.current = null;
+    }
     const num = Number(dDraft);
     const nextD = Number.isFinite(num) && dDraft.trim() !== '' ? clampDim(num) : depthMm;
     setDDraft(String(nextD));
-    const nextW = linked ? nextD : widthMm;
-    if (nextW !== widthMm || nextD !== depthMm) {
-      onChange(nextW, nextD);
+    if (nextD !== depthMm) {
+      onChange(widthMm, nextD);
     }
-  };
-
-  const maxSide = Math.max(widthMm, depthMm);
-  const handleSlider = (nextMax: number) => {
-    if (linked) {
-      const side = clampDim(nextMax);
-      onChange(side, side);
-      return;
-    }
-    const safeMax = Math.max(1, maxSide);
-    const ratio = nextMax / safeMax;
-    const nextW = clampDim(widthMm * ratio);
-    const nextD = clampDim(depthMm * ratio);
-    onChange(nextW, nextD);
   };
 
   return (
@@ -110,8 +116,14 @@ export function StockSizeControl({
             max={MAX_STOCK_MM}
             step={1}
             value={wDraft}
+            onFocus={() => {
+              focusedFieldRef.current = 'w';
+            }}
             onChange={(e) => handleWidthDraft(e.target.value)}
-            onBlur={commitWidth}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitWidth();
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 commitWidth();
@@ -121,17 +133,9 @@ export function StockSizeControl({
           />
         </label>
 
-        <button
-          type="button"
-          id={`${idPrefix}-stock-link`}
-          className={`stock-link-btn ${linked ? 'active' : ''}`}
-          title={linked ? 'Unlink width and height for rectangular stock' : 'Link width and height to keep stock square'}
-          aria-label={linked ? 'Unlink stock dimensions' : 'Link stock dimensions'}
-          aria-pressed={linked}
-          onClick={handleToggleLink}
-        >
-          {linked ? <Link2 size={13} strokeWidth={1.8} /> : <Unlink2 size={13} strokeWidth={1.8} />}
-        </button>
+        <span className="stock-times" aria-hidden="true">
+          ×
+        </span>
 
         <label className="stock-dim-field" htmlFor={`${idPrefix}-stock-d`}>
           <span className="stock-dim-tag">H</span>
@@ -143,8 +147,14 @@ export function StockSizeControl({
             max={MAX_STOCK_MM}
             step={1}
             value={dDraft}
+            onFocus={() => {
+              focusedFieldRef.current = 'd';
+            }}
             onChange={(e) => handleDepthDraft(e.target.value)}
-            onBlur={commitDepth}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitDepth();
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 commitDepth();
@@ -155,18 +165,9 @@ export function StockSizeControl({
         </label>
         <span className="stock-unit">mm</span>
       </div>
-
-      <input
-        id={`${idPrefix}-stock-slider`}
-        type="range"
-        className="studio-slider"
-        min={MIN_STOCK_MM}
-        max={400}
-        step={5}
-        value={Math.min(400, maxSide)}
-        onChange={(e) => handleSlider(Number(e.target.value))}
-        aria-label="Stock size slider"
-      />
+      <span className="stock-size-hint">
+        {MIN_STOCK_MM}–{MAX_STOCK_MM} mm (up to 2 m)
+      </span>
     </div>
   );
 }

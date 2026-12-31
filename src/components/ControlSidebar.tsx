@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Bookmark,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -9,14 +10,18 @@ import {
   Eye,
   EyeOff,
   Maximize2,
+  Plus,
   Square,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   getEffectiveDefaults,
   getStockDimsMm,
+  MAX_STOCK_PRESETS,
   type SavedFeatureDefaults,
+  type StockSizePreset,
 } from '../core/defaults';
 import { boundsDimensionsMeters, formatDistance } from '../core/geo';
 import {
@@ -121,6 +126,7 @@ export function ControlSidebar({
 }: ControlSidebarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
+  const [presetLabel, setPresetLabel] = useState('');
   const [openSections, setOpenSections] = useState({
     woodAndFrame: true,
     gpx: true,
@@ -139,11 +145,51 @@ export function ControlSidebar({
   const isSquareStock = stockDims.widthMm === stockDims.depthMm;
   const effective = getEffectiveDefaults(savedDefaults);
   const effectiveStock = getStockDimsMm(effective.settings);
-  const savedOverrideCount = Object.keys(savedDefaults).length;
+  const savedPresets = effective.stockSizePresets;
+  const savedOverrideCount = Object.entries(savedDefaults).filter(
+    ([key, val]) => !(key === 'stockSizePresets' && Array.isArray(val) && val.length === 0)
+  ).length;
   const currentExag = Number(
     (stats ? stats.effectiveExaggeration : settings.verticalExaggeration).toFixed(2)
   );
   const isNeutral = materialMode === 'neutral';
+
+  const handleAddStockPreset = () => {
+    const cleanLabel = presetLabel.trim().slice(0, 24);
+    const newPreset: StockSizePreset = cleanLabel
+      ? { widthMm: stockDims.widthMm, depthMm: stockDims.depthMm, label: cleanLabel }
+      : { widthMm: stockDims.widthMm, depthMm: stockDims.depthMm };
+
+    let nextPresets: StockSizePreset[];
+    const existsIdx = savedPresets.findIndex(
+      (p) => p.widthMm === newPreset.widthMm && p.depthMm === newPreset.depthMm
+    );
+    if (existsIdx >= 0) {
+      nextPresets = savedPresets.map((p, i) => (i === existsIdx ? newPreset : p));
+    } else if (
+      savedPresets.length === 0 &&
+      (stockDims.widthMm !== effectiveStock.widthMm || stockDims.depthMm !== effectiveStock.depthMm)
+    ) {
+      nextPresets = [
+        { widthMm: effectiveStock.widthMm, depthMm: effectiveStock.depthMm },
+        newPreset,
+      ];
+    } else if (savedPresets.length < MAX_STOCK_PRESETS) {
+      nextPresets = [...savedPresets, newPreset];
+    } else {
+      return;
+    }
+
+    onSaveDefault('stockSizePresets', { stockSizePresets: nextPresets });
+    setPresetLabel('');
+  };
+
+  const handleRemoveStockPreset = (widthMm: number, depthMm: number) => {
+    const remaining = savedPresets.filter(
+      (p) => !(p.widthMm === widthMm && p.depthMm === depthMm)
+    );
+    onSaveDefault('stockSizePresets', { stockSizePresets: remaining });
+  };
 
   const renderSaveBtn = (
     featureKey: string,
@@ -327,6 +373,137 @@ export function ControlSidebar({
                     depthMm={stockDims.depthMm}
                     onChange={onStockSizeChange}
                   />
+
+                  <div className="stock-presets-manager">
+                    <div className="field-label-row">
+                      <span className="field-hint" style={{ fontWeight: 500 }}>
+                        Selectable sizes (shop &amp; design)
+                      </span>
+                      {savedPresets.length > 0 && (
+                        <span className="section-count-badge">{savedPresets.length}</span>
+                      )}
+                    </div>
+                    <div className="stock-preset-add-row">
+                      <input
+                        id="stock-preset-label-input"
+                        type="text"
+                        className="text-input stock-preset-label-input"
+                        maxLength={24}
+                        placeholder="Optional name (e.g. Wide)"
+                        value={presetLabel}
+                        onChange={(e) => setPresetLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddStockPreset();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        id="add-stock-preset-btn"
+                        className="stock-preset-add-btn"
+                        disabled={
+                          savingDefaultKey === 'stockSizePresets' ||
+                          (savedPresets.length >= MAX_STOCK_PRESETS &&
+                            !savedPresets.some(
+                              (p) => p.widthMm === stockDims.widthMm && p.depthMm === stockDims.depthMm
+                            ))
+                        }
+                        title={`Add ${stockDims.widthMm} × ${stockDims.depthMm} mm as a selectable size for shop & design`}
+                        onClick={handleAddStockPreset}
+                      >
+                        {recentlySavedKey === 'stockSizePresets' ? (
+                          <>
+                            <Check size={12} strokeWidth={2.2} />
+                            <span>Saved</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus size={12} strokeWidth={2.2} />
+                            <span>Add size</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {savedPresets.length === 0 ? (
+                      <p className="field-hint">
+                        Add sizes above to let shop &amp; design customers choose.
+                      </p>
+                    ) : (
+                      <div className="stock-admin-preset-list">
+                        {savedPresets.map((p) => {
+                          const isActive =
+                            p.widthMm === stockDims.widthMm && p.depthMm === stockDims.depthMm;
+                          const isDefault =
+                            p.widthMm === effectiveStock.widthMm && p.depthMm === effectiveStock.depthMm;
+                          return (
+                            <div
+                              key={`${p.widthMm}x${p.depthMm}`}
+                              className={`stock-admin-preset-item ${isActive ? 'active' : ''}`}
+                            >
+                              <button
+                                type="button"
+                                className="stock-admin-preset-select"
+                                onClick={() => onStockSizeChange(p.widthMm, p.depthMm)}
+                                title={`Load ${p.widthMm} × ${p.depthMm} mm`}
+                              >
+                                {p.label && (
+                                  <span className="stock-preset-btn-label">{p.label}</span>
+                                )}
+                                <span className="stock-preset-btn-dims">
+                                  {p.widthMm} × {p.depthMm} mm
+                                </span>
+                                {isDefault && (
+                                  <span className="stock-preset-default-tag">Default</span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="stock-admin-preset-remove"
+                                disabled={savingDefaultKey === 'stockSizePresets'}
+                                aria-label={`Remove ${p.widthMm} × ${p.depthMm} mm`}
+                                title="Remove selectable size"
+                                onClick={() => handleRemoveStockPreset(p.widthMm, p.depthMm)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : savedPresets.length >= 2 ? (
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <span className="field-label">Stock size</span>
+                    <span className="field-value">
+                      {stockDims.widthMm} × {stockDims.depthMm} mm
+                    </span>
+                  </div>
+                  <div className="stock-preset-grid" role="radiogroup" aria-label="Stock size">
+                    {savedPresets.map((p) => {
+                      const active =
+                        p.widthMm === stockDims.widthMm && p.depthMm === stockDims.depthMm;
+                      return (
+                        <button
+                          key={`${p.widthMm}x${p.depthMm}`}
+                          type="button"
+                          id={`stock-preset-${p.widthMm}x${p.depthMm}`}
+                          className={`stock-preset-btn ${active ? 'active' : ''}`}
+                          onClick={() => onStockSizeChange(p.widthMm, p.depthMm)}
+                        >
+                          {p.label && <span className="stock-preset-btn-label">{p.label}</span>}
+                          <span className="stock-preset-btn-dims">
+                            {p.widthMm} × {p.depthMm} mm
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="field-label-row">

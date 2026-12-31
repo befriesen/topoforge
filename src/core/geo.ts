@@ -77,7 +77,7 @@ export function makeBoundsSquare(bounds: GeoBounds): GeoBounds {
 /** Adjust a bounds box so its ground aspect ratio matches targetAspect (width/height), preserving center and geometric mean area */
 export function fitBoundsToAspect(bounds: GeoBounds, aspect: number): GeoBounds {
   const { widthMeters, heightMeters } = boundsDimensionsMeters(bounds);
-  const clampedAspect = Math.max(0.2, Math.min(5, Number.isFinite(aspect) && aspect > 0 ? aspect : 1));
+  const clampedAspect = Math.max(0.05, Math.min(20, Number.isFinite(aspect) && aspect > 0 ? aspect : 1));
   const geoMean = Math.max(250, Math.sqrt(widthMeters * heightMeters));
   const targetW = geoMean * Math.sqrt(clampedAspect);
   const targetH = geoMean / Math.sqrt(clampedAspect);
@@ -101,7 +101,7 @@ export function padBounds(
 
   if (lockAspect) {
     const rawAspect = typeof lockAspect === 'number' ? lockAspect : 1;
-    const targetAspect = Math.max(0.2, Math.min(5, Number.isFinite(rawAspect) && rawAspect > 0 ? rawAspect : 1));
+    const targetAspect = Math.max(0.05, Math.min(20, Number.isFinite(rawAspect) && rawAspect > 0 ? rawAspect : 1));
     if (paddedW / paddedH >= targetAspect) {
       return createBoundsFromCenter(centerLat, centerLon, paddedW, paddedW / targetAspect);
     }

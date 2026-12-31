@@ -236,13 +236,15 @@ export function App() {
         }
 
         const settingsPatch: Partial<ModelSettings> = {};
-        if (!dirty.has('outputSizeMm') && incoming.outputSizeMm !== undefined) {
+        const hasPresetOverride =
+          incoming.stockSizePresets !== undefined && incoming.stockSizePresets.length > 0;
+        if (!dirty.has('outputSizeMm') && (incoming.outputSizeMm !== undefined || hasPresetOverride)) {
           settingsPatch.outputSizeMm = eff.settings.outputSizeMm;
           if (!dirty.has('outputDepthMm')) {
             settingsPatch.outputDepthMm = eff.settings.outputDepthMm;
           }
         }
-        if (!dirty.has('outputDepthMm') && incoming.outputDepthMm !== undefined) {
+        if (!dirty.has('outputDepthMm') && (incoming.outputDepthMm !== undefined || hasPresetOverride)) {
           settingsPatch.outputDepthMm = eff.settings.outputDepthMm;
         }
         const scalarKeys: Array<keyof SavedFeatureDefaults & keyof ModelSettings> = [
@@ -283,6 +285,7 @@ export function App() {
           !dirty.has('lockSquare') &&
           (incoming.outputSizeMm !== undefined ||
             incoming.outputDepthMm !== undefined ||
+            hasPresetOverride ||
             incoming.lockSquare !== undefined)
         ) {
           const effStock = getStockDimsMm(eff.settings);

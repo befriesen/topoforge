@@ -1,5 +1,6 @@
 const MIN_STOCK_MM = 50;
-const MAX_STOCK_MM = 600;
+const MAX_STOCK_MM = 2000;
+const MAX_STOCK_PRESETS = 12;
 
 const VALID_WOOD_SPECIES = new Set<string>(['walnut', 'maple', 'cherry', 'oak']);
 const VALID_ELEVATION_PREFS = new Set<string>(['auto', 'nrcan', 'usgs', 'terrarium']);
@@ -14,6 +15,28 @@ function clampFinite(value: unknown, min: number, max: number, roundStep?: numbe
     clamped = Number(clamped.toFixed(4));
   }
   return clamped;
+}
+
+function sanitizeStockSizePresets(
+  raw: unknown
+): Array<{ widthMm: number; depthMm: number; label?: string }> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const deduped = new Map<string, { widthMm: number; depthMm: number; label?: string }>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const widthMm = clampFinite(obj.widthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
+    const depthMm = clampFinite(obj.depthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
+    if (widthMm === undefined || depthMm === undefined) continue;
+    const cleanLabel = typeof obj.label === 'string' ? obj.label.trim().slice(0, 24) : '';
+    const key = `${widthMm}x${depthMm}`;
+    if (deduped.has(key)) {
+      deduped.delete(key);
+    }
+    deduped.set(key, cleanLabel ? { widthMm, depthMm, label: cleanLabel } : { widthMm, depthMm });
+    if (deduped.size >= MAX_STOCK_PRESETS) break;
+  }
+  return Array.from(deduped.values());
 }
 
 /** Standalone mirror of src/core/defaults.ts sanitizer (server/ must never import from src/). */
@@ -31,6 +54,9 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): Record<stri
 
   const outputDepthMm = clampFinite(raw.outputDepthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
   if (outputDepthMm !== undefined) out.outputDepthMm = outputDepthMm;
+
+  const stockSizePresets = sanitizeStockSizePresets(raw.stockSizePresets);
+  if (stockSizePresets !== undefined) out.stockSizePresets = stockSizePresets;
 
   const gpxWidthMm = clampFinite(raw.gpxWidthMm, 1.5, 5, 0.1);
   if (gpxWidthMm !== undefined) out.gpxWidthMm = gpxWidthMm;

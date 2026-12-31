@@ -121,7 +121,7 @@ function resizeRotatedBox(
   let newH = Math.max(minSide, maxY - minY);
 
   if (lockedAspect !== null && Number.isFinite(lockedAspect) && lockedAspect > 0) {
-    const aspect = Math.max(0.2, Math.min(5, lockedAspect));
+    const aspect = Math.max(0.05, Math.min(20, lockedAspect));
     let targetW: number;
     let targetH: number;
     if (sideX !== 0 && sideY !== 0) {

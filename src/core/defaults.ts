@@ -8,8 +8,15 @@ import type {
 } from './types';
 
 export const MIN_STOCK_MM = 50;
-export const MAX_STOCK_MM = 600;
+export const MAX_STOCK_MM = 2000;
 export const DEFAULT_STOCK_MM = 135;
+export const MAX_STOCK_PRESETS = 12;
+
+export interface StockSizePreset {
+  widthMm: number;
+  depthMm: number;
+  label?: string;
+}
 
 export const FACTORY_MODEL_SETTINGS: ModelSettings = {
   outputSizeMm: DEFAULT_STOCK_MM,
@@ -55,6 +62,7 @@ export interface SavedFeatureDefaults {
   shadowboxFrame?: boolean;
   outputSizeMm?: number;
   outputDepthMm?: number;
+  stockSizePresets?: StockSizePreset[];
   gpxWidthMm?: number;
   gpxDepthMm?: number;
   gpxSmoothing?: number;
@@ -94,6 +102,31 @@ function clampFinite(value: unknown, min: number, max: number, roundStep?: numbe
     clamped = Number(clamped.toFixed(4));
   }
   return clamped;
+}
+
+/** Validate, deduplicate, and clamp an array of customer-selectable stock size presets. */
+export function sanitizeStockSizePresets(raw: unknown): StockSizePreset[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const deduped = new Map<string, StockSizePreset>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const widthMm = clampFinite(obj.widthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
+    const depthMm = clampFinite(obj.depthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
+    if (widthMm === undefined || depthMm === undefined) continue;
+    const cleanLabel =
+      typeof obj.label === 'string' ? obj.label.trim().slice(0, 24) : '';
+    const key = `${widthMm}x${depthMm}`;
+    if (deduped.has(key)) {
+      deduped.delete(key);
+    }
+    const preset: StockSizePreset = cleanLabel
+      ? { widthMm, depthMm, label: cleanLabel }
+      : { widthMm, depthMm };
+    deduped.set(key, preset);
+    if (deduped.size >= MAX_STOCK_PRESETS) break;
+  }
+  return Array.from(deduped.values());
 }
 
 /** Resolve validated stock width & depth in mm (depth defaults to width for legacy configs). */
@@ -142,6 +175,9 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): SavedFeatur
 
   const outputDepthMm = clampFinite(raw.outputDepthMm, MIN_STOCK_MM, MAX_STOCK_MM, 1);
   if (outputDepthMm !== undefined) out.outputDepthMm = outputDepthMm;
+
+  const stockSizePresets = sanitizeStockSizePresets(raw.stockSizePresets);
+  if (stockSizePresets !== undefined) out.stockSizePresets = stockSizePresets;
 
   const gpxWidthMm = clampFinite(raw.gpxWidthMm, 1.5, 5, 0.1);
   if (gpxWidthMm !== undefined) out.gpxWidthMm = gpxWidthMm;
@@ -220,12 +256,22 @@ export function getEffectiveDefaults(saved: SavedFeatureDefaults): {
   materialMode: PreviewMaterialMode;
   elevationPref: ElevationSourcePreference;
   basemap: BasemapId;
+  stockSizePresets: StockSizePreset[];
   hasSavedVerticalExaggeration: boolean;
 } {
-  const outputSizeMm = saved.outputSizeMm ?? FACTORY_MODEL_SETTINGS.outputSizeMm;
-  const outputDepthMm =
+  const stockSizePresets = saved.stockSizePresets ?? [];
+  const rawW = saved.outputSizeMm ?? FACTORY_MODEL_SETTINGS.outputSizeMm;
+  const rawD =
     saved.outputDepthMm ??
-    (saved.outputSizeMm !== undefined ? saved.outputSizeMm : FACTORY_MODEL_SETTINGS.outputDepthMm);
+    (saved.outputSizeMm !== undefined ? saved.outputSizeMm : FACTORY_MODEL_SETTINGS.outputDepthMm ?? rawW);
+
+  const matchesPreset = stockSizePresets.some(
+    (p) => p.widthMm === rawW && p.depthMm === rawD
+  );
+  const outputSizeMm =
+    stockSizePresets.length > 0 && !matchesPreset ? stockSizePresets[0].widthMm : rawW;
+  const outputDepthMm =
+    stockSizePresets.length > 0 && !matchesPreset ? stockSizePresets[0].depthMm : rawD;
 
   const settings: ModelSettings = {
     ...FACTORY_MODEL_SETTINGS,
@@ -273,6 +319,7 @@ export function getEffectiveDefaults(saved: SavedFeatureDefaults): {
     materialMode,
     elevationPref,
     basemap,
+    stockSizePresets,
     hasSavedVerticalExaggeration: saved.verticalExaggeration !== undefined,
   };
 }

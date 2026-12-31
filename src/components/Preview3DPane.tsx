@@ -64,7 +64,7 @@ function createShadowboxGroup(
 ): THREE.Group {
   const group = new THREE.Group();
 
-  const matMargin = Math.max(40, Math.min(blockW, blockD) * 0.36); // ~48mm gallery white margin per side
+  const matMargin = Math.min(120, Math.max(40, Math.min(blockW, blockD) * 0.36)); // 40–120mm gallery white margin per side
   const innerW = blockW + matMargin * 2;
   const innerD = blockD + matMargin * 2;
   const bezel = 17; // sleek matte-black outer frame width
@@ -242,6 +242,23 @@ export function Preview3DPane({
   const hasFramedRef = useRef(false);
   const prevShadowboxRef = useRef(shadowboxFrame);
   const prevStockDimsRef = useRef<{ w: number; d: number } | null>(null);
+  const lightScaleRef = useRef(1);
+
+  const applyKeyLightPosition = (mode: PreviewMaterialMode, scale: number) => {
+    const keyLight = keyLightRef.current;
+    const rimLight = rimLightRef.current;
+    if (!keyLight) return;
+    if (mode === 'neutral') {
+      keyLight.position.set(210 * scale, 155 * scale, 140 * scale);
+    } else if (mode !== 'topo') {
+      keyLight.position.set(195 * scale, 190 * scale, 145 * scale);
+    } else {
+      keyLight.position.set(170 * scale, 260 * scale, 150 * scale);
+    }
+    if (rimLight) {
+      rimLight.position.set(-190 * scale, 140 * scale, -160 * scale);
+    }
+  };
 
   // Refs for 3D raycast painting
   const isPaintingRef = useRef(false);
@@ -285,10 +302,13 @@ export function Preview3DPane({
     const controls = controlsRef.current;
     if (!camera || !controls) return;
 
-    const baseSpan = currentStats
-      ? Math.max(currentStats.printWidthMm, currentStats.printDepthMm, currentStats.printHeightMm * 1.8)
-      : 135;
-    const maxSpan = withShadowbox ? baseSpan * 2.02 : baseSpan;
+    const w = currentStats ? currentStats.printWidthMm : 135;
+    const d = currentStats ? currentStats.printDepthMm : 135;
+    const h = currentStats ? currentStats.printHeightMm : 18;
+    const matMargin = Math.min(120, Math.max(40, Math.min(w, d) * 0.36));
+    const outerW = withShadowbox ? w + matMargin * 2 + 34 : w;
+    const outerD = withShadowbox ? d + matMargin * 2 + 34 : d;
+    const maxSpan = Math.max(outerW, outerD, h * 1.8);
     const aspectBoost = camera.aspect < 1 ? Math.min(1.85, 1.1 / Math.max(0.55, camera.aspect)) : 1.06;
     const dist = maxSpan * aspectBoost;
     const targetY = currentStats ? currentStats.printHeightMm * 0.35 : 10;
@@ -315,7 +335,7 @@ export function Preview3DPane({
     const width = container.clientWidth || 600;
     const height = container.clientHeight || 500;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 8000);
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 25000);
     camera.position.set(200, 290, 250);
     cameraRef.current = camera;
 
@@ -338,7 +358,7 @@ export function Preview3DPane({
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.minDistance = 30;
-    controls.maxDistance = 2800;
+    controls.maxDistance = 12000;
     controlsRef.current = controls;
 
     // Warm gallery 3-point lighting
@@ -351,7 +371,7 @@ export function Preview3DPane({
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 20;
-    keyLight.shadow.camera.far = 900;
+    keyLight.shadow.camera.far = 1400;
     const d = 240;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
@@ -368,7 +388,7 @@ export function Preview3DPane({
 
     // Shadow-receiving floor plane
     const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(2800, 2800),
+      new THREE.PlaneGeometry(10000, 10000),
       new THREE.ShadowMaterial({ opacity: 0.16 })
     );
     shadowPlane.rotation.x = -Math.PI / 2;
@@ -567,7 +587,8 @@ export function Preview3DPane({
         }
       }
       const gridSize = Math.max(220, Math.ceil((Math.max(w, d) + 80) / 20) * 20);
-      const gridDivs = Math.max(10, Math.round(gridSize / 10));
+      const gridStep = gridSize > 1000 ? 100 : gridSize > 450 ? 50 : 10;
+      const gridDivs = Math.max(8, Math.round(gridSize / gridStep));
       const plateGrid = new THREE.GridHelper(gridSize, gridDivs, '#b2aca0', '#d8d4ca');
       plateGrid.position.y = -0.02;
       plateGroup.add(plateGrid);
@@ -580,17 +601,22 @@ export function Preview3DPane({
       plateGroup.add(stockOutline);
     }
 
-    // Update shadow camera frustum so larger stock sizes never clip shadows
+    // Update light positions & shadow camera frustum so boards up to 2m never clip or sit past lights
+    const matMargin = Math.min(120, Math.max(40, Math.min(w, d) * 0.36));
+    const outerSpan = shadowboxFrame ? Math.max(w, d) + matMargin * 2 + 34 : Math.max(w, d);
+    const lightScale = Math.max(1, outerSpan / 220);
+    lightScaleRef.current = lightScale;
+    applyKeyLightPosition(materialMode, lightScale);
+
     if (keyLightRef.current) {
-      const shadowExtent = shadowboxFrame
-        ? Math.max(240, Math.max(w, d) * 1.35)
-        : Math.max(180, Math.max(w, d) * 0.9);
+      const shadowExtent = Math.max(200, outerSpan * 0.72);
       const shadowCam = keyLightRef.current.shadow.camera;
       shadowCam.left = -shadowExtent;
       shadowCam.right = shadowExtent;
       shadowCam.top = shadowExtent;
       shadowCam.bottom = -shadowExtent;
-      shadowCam.far = Math.max(900, shadowExtent * 4);
+      shadowCam.near = Math.max(20, lightScale * 20);
+      shadowCam.far = Math.max(1200, lightScale * 1400);
       shadowCam.updateProjectionMatrix();
     }
 
@@ -655,20 +681,18 @@ export function Preview3DPane({
         // Lower ambient fill + raking key light so neutral contours & ridges pop clearly
         hemiLightRef.current.intensity = 0.46;
         keyLightRef.current.intensity = 2.05;
-        keyLightRef.current.position.set(210, 155, 140);
         rimLightRef.current.intensity = 0.42;
       } else if (isWood) {
         // Crisp warm raking light so wood grain stays subtle while contours read clearly
         hemiLightRef.current.intensity = 0.66;
         keyLightRef.current.intensity = 1.82;
-        keyLightRef.current.position.set(195, 190, 145);
         rimLightRef.current.intensity = 0.48;
       } else {
         hemiLightRef.current.intensity = 0.92;
         keyLightRef.current.intensity = 1.5;
-        keyLightRef.current.position.set(170, 260, 150);
         rimLightRef.current.intensity = 0.55;
       }
+      applyKeyLightPosition(materialMode, lightScaleRef.current);
     }
 
     const mat = new THREE.MeshStandardMaterial({

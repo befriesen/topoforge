@@ -471,7 +471,7 @@ export function DetailedModelView({
                   </div>
                 </div>
 
-                {isAdmin && (
+                {isAdmin ? (
                   <div className="field-row">
                     <div className="field-label-row">
                       <span className="field-label">Stock size</span>
@@ -491,7 +491,58 @@ export function DetailedModelView({
                       depthMm={stockDims.depthMm}
                       onChange={onStockSizeChange}
                     />
+                    {effective.stockSizePresets.length > 0 && (
+                      <div className="stock-preset-grid">
+                        {effective.stockSizePresets.map((p) => {
+                          const active =
+                            p.widthMm === stockDims.widthMm && p.depthMm === stockDims.depthMm;
+                          return (
+                            <button
+                              key={`${p.widthMm}x${p.depthMm}`}
+                              type="button"
+                              className={`stock-preset-btn ${active ? 'active' : ''}`}
+                              onClick={() => onStockSizeChange(p.widthMm, p.depthMm)}
+                            >
+                              {p.label && <span className="stock-preset-btn-label">{p.label}</span>}
+                              <span className="stock-preset-btn-dims">
+                                {p.widthMm} × {p.depthMm} mm
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+                ) : (
+                  effective.stockSizePresets.length >= 2 && (
+                    <div className="field-row">
+                      <div className="field-label-row">
+                        <span className="field-label">Stock size</span>
+                        <span className="field-value">
+                          {stockDims.widthMm} × {stockDims.depthMm} mm
+                        </span>
+                      </div>
+                      <div className="stock-preset-grid">
+                        {effective.stockSizePresets.map((p) => {
+                          const active =
+                            p.widthMm === stockDims.widthMm && p.depthMm === stockDims.depthMm;
+                          return (
+                            <button
+                              key={`${p.widthMm}x${p.depthMm}`}
+                              type="button"
+                              className={`stock-preset-btn ${active ? 'active' : ''}`}
+                              onClick={() => onStockSizeChange(p.widthMm, p.depthMm)}
+                            >
+                              {p.label && <span className="stock-preset-btn-label">{p.label}</span>}
+                              <span className="stock-preset-btn-dims">
+                                {p.widthMm} × {p.depthMm} mm
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )
                 )}
 
                 <div className="field-row">
