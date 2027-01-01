@@ -23,7 +23,7 @@ export const FACTORY_MODEL_SETTINGS: ModelSettings = {
   outputDepthMm: DEFAULT_STOCK_MM,
   baseThicknessMm: 6,
   maxReliefMm: 15.5,
-  verticalExaggeration: 1.8,
+  verticalExaggeration: 1.5,
   meshResolution: 400,
   smoothingPasses: 0,
   autoDespike: false,
@@ -33,6 +33,9 @@ export const FACTORY_MODEL_SETTINGS: ModelSettings = {
   gpxWidthMm: 2.0,
   gpxDepthMm: 2.0,
   gpxSmoothing: 1,
+  gpxGrooveEnabled: false,
+  gpxGrooveWidthMm: 1.0,
+  gpxGrooveDepthMm: 0.5,
   labelEnabled: false,
   labelText: '',
   labelFont: 'sans',
@@ -66,6 +69,9 @@ export interface SavedFeatureDefaults {
   gpxWidthMm?: number;
   gpxDepthMm?: number;
   gpxSmoothing?: number;
+  gpxGrooveEnabled?: boolean;
+  gpxGrooveWidthMm?: number;
+  gpxGrooveDepthMm?: number;
   rotationDeg?: number;
   elevationPref?: ElevationSourcePreference;
   verticalExaggeration?: number;
@@ -188,6 +194,14 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): SavedFeatur
   const gpxSmoothing = clampFinite(raw.gpxSmoothing, 0, 10, 1);
   if (gpxSmoothing !== undefined) out.gpxSmoothing = gpxSmoothing;
 
+  if (typeof raw.gpxGrooveEnabled === 'boolean') out.gpxGrooveEnabled = raw.gpxGrooveEnabled;
+
+  const gpxGrooveWidthMm = clampFinite(raw.gpxGrooveWidthMm, 0.4, 3.0, 0.1);
+  if (gpxGrooveWidthMm !== undefined) out.gpxGrooveWidthMm = gpxGrooveWidthMm;
+
+  const gpxGrooveDepthMm = clampFinite(raw.gpxGrooveDepthMm, 0.2, 2.0, 0.1);
+  if (gpxGrooveDepthMm !== undefined) out.gpxGrooveDepthMm = gpxGrooveDepthMm;
+
   const rotationDeg = clampFinite(raw.rotationDeg, -180, 180, 1);
   if (rotationDeg !== undefined) out.rotationDeg = rotationDeg;
 
@@ -195,7 +209,7 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): SavedFeatur
     out.elevationPref = raw.elevationPref as ElevationSourcePreference;
   }
 
-  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.1, 8, 0.01);
+  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.1, 10000, 0.01);
   if (verticalExaggeration !== undefined) out.verticalExaggeration = verticalExaggeration;
 
   if (typeof raw.flattenWater === 'boolean') out.flattenWater = raw.flattenWater;
@@ -290,6 +304,9 @@ export function getEffectiveDefaults(saved: SavedFeatureDefaults): {
     ...(saved.gpxWidthMm !== undefined ? { gpxWidthMm: saved.gpxWidthMm } : {}),
     ...(saved.gpxDepthMm !== undefined ? { gpxDepthMm: saved.gpxDepthMm } : {}),
     ...(saved.gpxSmoothing !== undefined ? { gpxSmoothing: saved.gpxSmoothing } : {}),
+    ...(saved.gpxGrooveEnabled !== undefined ? { gpxGrooveEnabled: saved.gpxGrooveEnabled } : {}),
+    ...(saved.gpxGrooveWidthMm !== undefined ? { gpxGrooveWidthMm: saved.gpxGrooveWidthMm } : {}),
+    ...(saved.gpxGrooveDepthMm !== undefined ? { gpxGrooveDepthMm: saved.gpxGrooveDepthMm } : {}),
     ...(saved.labelEnabled !== undefined ? { labelEnabled: saved.labelEnabled } : {}),
     ...(saved.labelText !== undefined ? { labelText: saved.labelText } : {}),
     ...(saved.labelFont !== undefined ? { labelFont: saved.labelFont } : {}),

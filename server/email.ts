@@ -1,14 +1,14 @@
 import nodemailer from 'nodemailer';
 import type { StoredOrderRecord } from './db.ts';
 
-const BRAND_NAME = process.env.BRAND_NAME || 'TopoForge';
+const BRAND_NAME = process.env.BRAND_NAME || 'Topo by Friesen Gear';
 const EMAIL_FROM = process.env.EMAIL_FROM || process.env.SMTP_USER || 'orders@example.com';
 const SHOP_NOTIFY_EMAIL = process.env.SHOP_NOTIFY_EMAIL?.trim() || '';
 const ADMIN_PUBLIC_URL =
   process.env.ADMIN_PUBLIC_URL ||
   (process.env.ADMIN_DOMAIN ? `https://${process.env.ADMIN_DOMAIN}` : '');
 const SHIPPING_NOTE =
-  process.env.SHIPPING_NOTE || 'Hand-carved in Canada · Ships in 5–7 business days';
+  process.env.SHIPPING_NOTE || 'Free shipping in the USA & Canada · Ships in 5–7 business days';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY?.trim() || '';
 const SMTP_HOST = process.env.SMTP_HOST?.trim() || '';

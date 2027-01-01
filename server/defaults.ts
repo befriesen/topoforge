@@ -67,6 +67,14 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): Record<stri
   const gpxSmoothing = clampFinite(raw.gpxSmoothing, 0, 10, 1);
   if (gpxSmoothing !== undefined) out.gpxSmoothing = gpxSmoothing;
 
+  if (typeof raw.gpxGrooveEnabled === 'boolean') out.gpxGrooveEnabled = raw.gpxGrooveEnabled;
+
+  const gpxGrooveWidthMm = clampFinite(raw.gpxGrooveWidthMm, 0.4, 3.0, 0.1);
+  if (gpxGrooveWidthMm !== undefined) out.gpxGrooveWidthMm = gpxGrooveWidthMm;
+
+  const gpxGrooveDepthMm = clampFinite(raw.gpxGrooveDepthMm, 0.2, 2.0, 0.1);
+  if (gpxGrooveDepthMm !== undefined) out.gpxGrooveDepthMm = gpxGrooveDepthMm;
+
   const rotationDeg = clampFinite(raw.rotationDeg, -180, 180, 1);
   if (rotationDeg !== undefined) out.rotationDeg = rotationDeg;
 
@@ -74,7 +82,7 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): Record<stri
     out.elevationPref = raw.elevationPref;
   }
 
-  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.1, 8, 0.01);
+  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.1, 10000, 0.01);
   if (verticalExaggeration !== undefined) out.verticalExaggeration = verticalExaggeration;
 
   if (typeof raw.flattenWater === 'boolean') out.flattenWater = raw.flattenWater;

@@ -149,7 +149,7 @@ export function OrderModal({
     : IS_ETSY_SITE
       ? 'Generate a short design code linking your exact map, wood choice, and GPX route to your Etsy order.'
       : IS_DIRECT_SITE
-        ? storeConfig?.shippingNote || 'Hand-carved solid hardwood · Secure checkout via Stripe.'
+        ? storeConfig?.shippingNote || 'Free shipping in the USA & Canada · Secure checkout via Stripe.'
         : 'Fixed-price custom wood carving. Payment and shipping/pickup are arranged separately.';
 
   const displayError = formError || submitError;
@@ -311,7 +311,11 @@ export function OrderModal({
                   <span>
                     <strong>GPX Route:</strong>{' '}
                     {visibleTracks.length > 0
-                      ? `${visibleTracks.map((t) => t.name).join(', ')} (Raised ridge)`
+                      ? `${visibleTracks.map((t) => t.name).join(', ')} (${
+                          settings.gpxGrooveEnabled
+                            ? `Paint groove ${(settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)}×${(settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)} mm`
+                            : 'Raised ridge'
+                        })`
                       : 'None (terrain only)'}
                   </span>
                   {stats && (
@@ -323,7 +327,7 @@ export function OrderModal({
                   {IS_DIRECT_SITE && storeConfig && (
                     <span className="price-summary-line">
                       <strong>Price:</strong>{' '}
-                      {formatPrice(storeConfig.fixedPriceCents, storeConfig.currency)}
+                      {formatPrice(storeConfig.fixedPriceCents, storeConfig.currency)} · Free USA &amp; Canada shipping
                     </span>
                   )}
                 </div>

@@ -708,6 +708,130 @@ export function ControlSidebar({
 
               <div className="field-row">
                 <div className="field-label-row">
+                  <span className="field-label">Trail profile</span>
+                  <span className="field-value-group">
+                    <span className="field-value">
+                      {settings.gpxGrooveEnabled ? 'Paint groove' : 'Rounded'}
+                    </span>
+                    {renderSaveBtn(
+                      'gpxGrooveEnabled',
+                      'trail profile',
+                      Boolean(settings.gpxGrooveEnabled) ===
+                        Boolean(effective.settings.gpxGrooveEnabled),
+                      savedDefaults.gpxGrooveEnabled !== undefined,
+                      { gpxGrooveEnabled: Boolean(settings.gpxGrooveEnabled) }
+                    )}
+                  </span>
+                </div>
+                <div className="chip-row" role="radiogroup" aria-label="GPX trail profile">
+                  <button
+                    type="button"
+                    id="gpx-profile-rounded"
+                    className={`chip-btn ${!settings.gpxGrooveEnabled ? 'active' : ''}`}
+                    style={{ flex: 1, textAlign: 'center', padding: '5px 6px' }}
+                    onClick={() => onSettingsChange({ gpxGrooveEnabled: false })}
+                  >
+                    Rounded
+                  </button>
+                  <button
+                    type="button"
+                    id="gpx-profile-groove"
+                    className={`chip-btn ${settings.gpxGrooveEnabled ? 'active' : ''}`}
+                    style={{ flex: 1, textAlign: 'center', padding: '5px 6px' }}
+                    onClick={() => onSettingsChange({ gpxGrooveEnabled: true })}
+                  >
+                    Paint groove
+                  </button>
+                </div>
+                {settings.gpxGrooveEnabled && (
+                  <p className="field-hint">Center channel for paint-pen fill</p>
+                )}
+              </div>
+
+              {settings.gpxGrooveEnabled && (
+                <div className="sub-controls">
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-gpx-groove-width" className="field-label">
+                        Groove width
+                      </label>
+                      <span className="field-value-group">
+                        <span className="field-value">
+                          {(settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)} mm
+                        </span>
+                        {renderSaveBtn(
+                          'gpxGrooveWidthMm',
+                          'groove width',
+                          Math.abs(
+                            (settings.gpxGrooveWidthMm ?? 1.0) -
+                              effective.settings.gpxGrooveWidthMm
+                          ) < 0.01,
+                          savedDefaults.gpxGrooveWidthMm !== undefined,
+                          {
+                            gpxGrooveWidthMm: Number(
+                              (settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)
+                            ),
+                          }
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      id="slider-gpx-groove-width"
+                      type="range"
+                      className="studio-slider"
+                      min={0.4}
+                      max={3.0}
+                      step={0.1}
+                      value={settings.gpxGrooveWidthMm ?? 1.0}
+                      onChange={(e) =>
+                        onSettingsChange({ gpxGrooveWidthMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-gpx-groove-depth" className="field-label">
+                        Groove depth
+                      </label>
+                      <span className="field-value-group">
+                        <span className="field-value">
+                          {(settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)} mm
+                        </span>
+                        {renderSaveBtn(
+                          'gpxGrooveDepthMm',
+                          'groove depth',
+                          Math.abs(
+                            (settings.gpxGrooveDepthMm ?? 0.5) -
+                              effective.settings.gpxGrooveDepthMm
+                          ) < 0.01,
+                          savedDefaults.gpxGrooveDepthMm !== undefined,
+                          {
+                            gpxGrooveDepthMm: Number(
+                              (settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)
+                            ),
+                          }
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      id="slider-gpx-groove-depth"
+                      type="range"
+                      className="studio-slider"
+                      min={0.2}
+                      max={2.0}
+                      step={0.1}
+                      value={settings.gpxGrooveDepthMm ?? 0.5}
+                      onChange={(e) =>
+                        onSettingsChange({ gpxGrooveDepthMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="field-row">
+                <div className="field-label-row">
                   <label htmlFor="slider-gpx-smoothing" className="field-label">
                     Route smoothing
                   </label>
@@ -887,8 +1011,8 @@ export function ControlSidebar({
                         )
                       : 0.5
                   }
-                  max={stats ? stats.maxPossibleExaggeration : 5}
-                  step={0.01}
+                  max={stats ? stats.maxPossibleExaggeration : 10}
+                  step={stats && stats.maxPossibleExaggeration > 50 ? 0.1 : 0.01}
                   value={
                     stats
                       ? Math.min(settings.verticalExaggeration, stats.maxPossibleExaggeration)

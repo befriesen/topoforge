@@ -252,21 +252,12 @@ export function processTerrain(
   const terrainBudgetMm = Math.max(0.5, maxReliefCap - raisedAllowance - waterDrop);
 
   const reliefAt1xMm = reliefM * mmPerMeter;
-  const rawMaxExag = reliefAt1xMm > 1e-4 ? terrainBudgetMm / reliefAt1xMm : 8.0;
-  // Round down to nearest 0.01x so ultra-steep peaks fit smoothly inside maxReliefMm without flat-clipping
-  const maxPossibleExaggeration = Math.max(
-    0.1,
-    Math.min(8.0, Math.floor(rawMaxExag * 100) / 100)
-  );
+  const rawMaxExag = reliefAt1xMm > 1e-4 ? terrainBudgetMm / reliefAt1xMm : 100.0;
+  // Round down to nearest 0.01x so peaks fit smoothly inside maxReliefMm without flat-clipping
+  const maxPossibleExaggeration = Math.max(0.1, Math.floor(rawMaxExag * 100) / 100);
 
-  // Smart default: aim for 13mm terrain relief unless that would be < 1.0x,
-  // in which case target 1.0x (or as close to 1.0x as possible within maxReliefMm).
-  const targetReliefMm = Math.min(13.0, terrainBudgetMm);
-  const exagFor13mm = reliefAt1xMm > 1e-4 ? targetReliefMm / reliefAt1xMm : 1.0;
-  const recommendedExaggeration =
-    exagFor13mm < 1.0
-      ? Math.min(1.0, maxPossibleExaggeration)
-      : Math.min(maxPossibleExaggeration, Math.floor(exagFor13mm * 100) / 100);
+  // Default vertical exaggeration: 1.5x unless that exceeds maxReliefMm, in which case use the maximum possible
+  const recommendedExaggeration = Math.min(1.5, maxPossibleExaggeration);
 
   const effectiveExaggeration = Math.min(settings.verticalExaggeration, maxPossibleExaggeration);
   const reliefCapped = settings.verticalExaggeration >= maxPossibleExaggeration - 1e-6;
@@ -418,6 +409,9 @@ export function processTerrain(
           ridgeHeightMm: settings.gpxDepthMm,
           smoothing: settings.gpxSmoothing ?? 1,
           maxAllowedZ,
+          grooveEnabled: Boolean(settings.gpxGrooveEnabled),
+          grooveWidthMm: settings.gpxGrooveWidthMm ?? 1.0,
+          grooveDepthMm: settings.gpxGrooveDepthMm ?? 0.5,
         })
       : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };
 

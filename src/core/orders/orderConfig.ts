@@ -66,7 +66,7 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
   const stockDims = getStockDimsMm(order.settings);
   const lines = [
     `================================================`,
-    `TOPOFORGE CNC WOOD CARVING — SHOP JOB SHEET`,
+    `TOPO BY FRIESEN GEAR — CNC SHOP JOB SHEET`,
     `================================================`,
     `Order ID:        ${order.id}`,
     `Submitted:       ${new Date(order.createdAt).toLocaleString()}`,
@@ -98,7 +98,11 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
     ...(order.tracks.length === 0
       ? ['  None (terrain only)']
       : [
-          `  Carve Style:   Raised Ridge`,
+          `  Carve Style:   ${
+            order.settings.gpxGrooveEnabled
+              ? `Raised Ridge with Paint-Pen Groove (${(order.settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)} mm wide x ${(order.settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)} mm deep)`
+              : 'Raised Ridge (Rounded)'
+          }`,
           `  Width / Height:${order.settings.gpxWidthMm.toFixed(1)} mm wide x ${order.settings.gpxDepthMm.toFixed(1)} mm high`,
           `  GPX Smoothing: ${order.settings.gpxSmoothing ? `${order.settings.gpxSmoothing}/10` : 'Off'}`,
           ...order.tracks.map(
@@ -147,6 +151,9 @@ export interface SharedDesignDraft {
   gw: number;
   gd: number;
   gsm?: number;
+  gg?: boolean; // gpxGrooveEnabled
+  ggw?: number; // gpxGrooveWidthMm
+  ggd?: number; // gpxGrooveDepthMm
   rot?: number;
   sw?: number; // stock width mm
   sd?: number; // stock depth mm
@@ -180,6 +187,13 @@ export function encodeDesignUrl(
     gw: Number(settings.gpxWidthMm.toFixed(1)),
     gd: Number(settings.gpxDepthMm.toFixed(1)),
     gsm: settings.gpxSmoothing,
+    ...(settings.gpxGrooveEnabled
+      ? {
+          gg: true,
+          ggw: Number((settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)),
+          ggd: Number((settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)),
+        }
+      : {}),
     ...(settings.rotationDeg ? { rot: Math.round(settings.rotationDeg) } : {}),
     ...(stockDims.widthMm !== 135 || stockDims.depthMm !== 135
       ? { sw: stockDims.widthMm, sd: stockDims.depthMm }

@@ -185,7 +185,7 @@ export function App() {
   const prevGeoRef = useRef<SolidTerrainModel['previewGeometry'] | null>(null);
   const snapshotCaptureRef = useRef<(() => string | undefined) | null>(null);
   const detailedSnapshotRef = useRef<(() => string | undefined) | null>(null);
-  /** Auto-targets 13mm relief (min 1.0x or closest possible) unless a saved default exaggeration exists */
+  /** Defaults to 1.5x (or max possible if 1.5x exceeds maxReliefMm) unless a saved default exaggeration exists */
   const autoApplyExagRef = useRef<boolean>(!initialBundle.eff.hasSavedVerticalExaggeration);
   /** Tracks keys edited by the user, shared link, or loaded order so async default hydration never overwrites them */
   const userDirtyKeysRef = useRef<Set<string>>(new Set());
@@ -259,6 +259,9 @@ export function App() {
           'gpxWidthMm',
           'gpxDepthMm',
           'gpxSmoothing',
+          'gpxGrooveEnabled',
+          'gpxGrooveWidthMm',
+          'gpxGrooveDepthMm',
           'labelEnabled',
           'labelText',
           'labelFont',
@@ -397,6 +400,9 @@ export function App() {
         dirty.add('gpxWidthMm');
         dirty.add('gpxDepthMm');
         if (shared.gsm !== undefined) dirty.add('gpxSmoothing');
+        if (shared.gg !== undefined) dirty.add('gpxGrooveEnabled');
+        if (shared.ggw !== undefined) dirty.add('gpxGrooveWidthMm');
+        if (shared.ggd !== undefined) dirty.add('gpxGrooveDepthMm');
         if (shared.rot !== undefined) dirty.add('rotationDeg');
         if (shared.sw !== undefined) dirty.add('outputSizeMm');
         if (shared.sd !== undefined) dirty.add('outputDepthMm');
@@ -422,6 +428,9 @@ export function App() {
           gpxWidthMm: shared.gw,
           gpxDepthMm: shared.gd,
           ...(shared.gsm !== undefined ? { gpxSmoothing: shared.gsm } : {}),
+          ...(shared.gg !== undefined ? { gpxGrooveEnabled: shared.gg } : {}),
+          ...(shared.ggw !== undefined ? { gpxGrooveWidthMm: shared.ggw } : {}),
+          ...(shared.ggd !== undefined ? { gpxGrooveDepthMm: shared.ggd } : {}),
           ...(shared.rot !== undefined ? { rotationDeg: shared.rot } : {}),
           ...(shared.sw !== undefined
             ? { outputSizeMm: shared.sw, outputDepthMm: shared.sd ?? shared.sw }
@@ -667,7 +676,7 @@ export function App() {
       const buffer = encodeBinaryStl(
         modelForExport.stlPositions,
         modelForExport.stlIndices,
-        `TopoForge CNC STL | ${locationLabel} | ${stockLabel}`
+        `Topo by Friesen Gear CNC STL | ${locationLabel} | ${stockLabel}`
       );
       downloadBinaryStl(buffer, `${prefix}${slug}-${stockLabel}.stl`);
     } finally {
@@ -1127,7 +1136,14 @@ export function App() {
     setLocationLabel(order.locationLabel);
     setWoodSpecies(order.woodSpecies);
     setMaterialMode(order.woodSpecies);
-    setSettings({ ...order.settings, outputSizeMm: od.widthMm, outputDepthMm: od.depthMm });
+    setSettings({
+      ...order.settings,
+      outputSizeMm: od.widthMm,
+      outputDepthMm: od.depthMm,
+      gpxGrooveEnabled: order.settings.gpxGrooveEnabled ?? false,
+      gpxGrooveWidthMm: order.settings.gpxGrooveWidthMm ?? 1.0,
+      gpxGrooveDepthMm: order.settings.gpxGrooveDepthMm ?? 0.5,
+    });
     setTracks(order.tracks);
     setHealStrokes(order.healStrokes ?? []);
     setLiveBounds({ ...order.bounds });

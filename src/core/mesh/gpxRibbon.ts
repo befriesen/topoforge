@@ -1,3 +1,4 @@
+import earcut from 'earcut';
 import { projectGeoToLocalUV } from '../geoRotation';
 import type { GeoBounds, GpxTrack } from '../types';
 
@@ -7,7 +8,7 @@ export interface RibbonSegmentMesh {
   indices: Uint32Array;
   /** Normalized terrain elevation (0..1) per vertex, used for neutral/wood shading */
   elevNorms: Float32Array;
-  /** 1 on rounded crown, 0 on flanks/fillet/skirt */
+  /** 2 inside paint-pen groove channel, 1 on top crown/rim, 0 on flanks/fillet/skirt */
   isCrown: Uint8Array;
 }
 
@@ -23,19 +24,21 @@ interface Pt2 {
   y: number;
 }
 
+interface ProfilePoint {
+  u: number;
+  h: number;
+  buried: boolean;
+  crown: 0 | 1 | 2;
+}
+
 /**
- * Symmetric 15-point cross-section profile across u in [-1.08, +1.08]:
+ * Symmetric 15-point rounded cross-section profile across u in [-1.08, +1.08]:
  * - Outer buried skirts (u = ±1.08) seat cleanly into the solid terrain block
  * - Concave bottom fillet (u = ±1.00 -> ±0.84 -> ±0.68) flares smoothly into the wood surface
  * - Beveled trapezoid flanks (u = ±0.68 -> ±0.50)
  * - Gently rounded top crown (u = ±0.36 -> ±0.18 -> 0.00)
  */
-const RIDGE_PROFILE: ReadonlyArray<{
-  u: number;
-  h: number;
-  buried: boolean;
-  crown: 0 | 1;
-}> = [
+const RIDGE_PROFILE: ReadonlyArray<ProfilePoint> = [
   { u: -1.08, h: 0.0, buried: true, crown: 0 },
   { u: -1.0, h: 0.0, buried: false, crown: 0 },
   { u: -0.84, h: 0.09, buried: false, crown: 0 },
@@ -53,7 +56,80 @@ const RIDGE_PROFILE: ReadonlyArray<{
   { u: 1.08, h: 0.0, buried: true, crown: 0 },
 ];
 
-const PROFILE_COUNT = RIDGE_PROFILE.length;
+/**
+ * Builds a symmetric 15-point cross-section with a recessed center channel for paint-pen fill.
+ * Monotonically increasing u guarantees a strictly simple, self-intersection-free profile.
+ */
+function buildGroovedProfile(
+  ridgeWidthMm: number,
+  ridgeHeightMm: number,
+  grooveWidthMm: number,
+  grooveDepthMm: number
+): ProfilePoint[] {
+  const hw = Math.max(0.1, ridgeWidthMm * 0.5);
+  const grooveTopU = Math.min(0.56, Math.max(0.12, (grooveWidthMm * 0.5) / hw));
+  const grooveBotU = grooveTopU * 0.74;
+  const rimOuterU = Math.min(0.72, grooveTopU + 0.12);
+  const flankMidU = rimOuterU + (1.0 - rimOuterU) * 0.36;
+  const filletU = rimOuterU + (1.0 - rimOuterU) * 0.68;
+
+  const clampedDepth = Math.min(Math.max(0.1, grooveDepthMm), ridgeHeightMm * 0.82);
+  const grooveFloorH = Math.max(0.15, 1.0 - clampedDepth / Math.max(0.1, ridgeHeightMm));
+
+  return [
+    { u: -1.08, h: 0.0, buried: true, crown: 0 },
+    { u: -1.0, h: 0.0, buried: false, crown: 0 },
+    { u: -filletU, h: 0.1, buried: false, crown: 0 },
+    { u: -flankMidU, h: 0.42, buried: false, crown: 0 },
+    { u: -rimOuterU, h: 0.92, buried: false, crown: 1 },
+    { u: -grooveTopU, h: 1.0, buried: false, crown: 1 },
+    { u: -grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
+    { u: 0.0, h: grooveFloorH, buried: false, crown: 2 },
+    { u: grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
+    { u: grooveTopU, h: 1.0, buried: false, crown: 1 },
+    { u: rimOuterU, h: 0.92, buried: false, crown: 1 },
+    { u: flankMidU, h: 0.42, buried: false, crown: 0 },
+    { u: filletU, h: 0.1, buried: false, crown: 0 },
+    { u: 1.0, h: 0.0, buried: false, crown: 0 },
+    { u: 1.08, h: 0.0, buried: true, crown: 0 },
+  ];
+}
+
+/**
+ * Triangulates any simple (including concave/grooved) 2D cross-section profile using earcut.
+ * Returns index triples oriented CCW in (u, z) — which matches the Start Cap (-T outward normal).
+ * Reversing each triple (a, c, b) matches the End Cap (+T outward normal).
+ */
+function triangulateProfileCap(
+  profile: ReadonlyArray<ProfilePoint>,
+  ridgeWidthMm: number,
+  ridgeHeightMm: number
+): number[] {
+  const hw = Math.max(0.1, ridgeWidthMm * 0.5);
+  const coords: number[] = new Array(profile.length * 2);
+  for (let k = 0; k < profile.length; k++) {
+    coords[k * 2] = profile[k].u * hw;
+    coords[k * 2 + 1] = profile[k].buried ? -0.6 : profile[k].h * ridgeHeightMm;
+  }
+  const tris = earcut(coords);
+  for (let i = 0; i < tris.length; i += 3) {
+    const a = tris[i];
+    const b = tris[i + 1];
+    const c = tris[i + 2];
+    const u0 = coords[a * 2];
+    const z0 = coords[a * 2 + 1];
+    const u1 = coords[b * 2];
+    const z1 = coords[b * 2 + 1];
+    const u2 = coords[c * 2];
+    const z2 = coords[c * 2 + 1];
+    const area2 = (u1 - u0) * (z2 - z0) - (z1 - z0) * (u2 - u0);
+    if (area2 < 0) {
+      tris[i + 1] = c;
+      tris[i + 2] = b;
+    }
+  }
+  return tris;
+}
 
 /**
  * Liang-Barsky line segment clipper against axis-aligned rectangle [minX, maxX] x [minY, maxY].
@@ -435,6 +511,9 @@ export function buildGpxRibbonMeshes(params: {
   ridgeHeightMm: number;
   smoothing: number;
   maxAllowedZ: number;
+  grooveEnabled?: boolean;
+  grooveWidthMm?: number;
+  grooveDepthMm?: number;
 }): RibbonBuildResult {
   const {
     tracks,
@@ -455,6 +534,9 @@ export function buildGpxRibbonMeshes(params: {
     ridgeHeightMm,
     smoothing,
     maxAllowedZ,
+    grooveEnabled = false,
+    grooveWidthMm = 1.0,
+    grooveDepthMm = 0.5,
   } = params;
 
   const segments: RibbonSegmentMesh[] = [];
@@ -471,6 +553,13 @@ export function buildGpxRibbonMeshes(params: {
   if (lonSpan <= 0 || latSpan <= 0) {
     return { segments, gpxCoverageCount, totalVertices, totalTriangles };
   }
+
+  const activeProfile = grooveEnabled
+    ? buildGroovedProfile(ridgeWidthMm, ridgeHeightMm, grooveWidthMm, grooveDepthMm)
+    : RIDGE_PROFILE;
+  const profileCount = activeProfile.length;
+  const capTris = triangulateProfileCap(activeProfile, ridgeWidthMm, ridgeHeightMm);
+  const capTrisPerEnd = capTris.length / 3;
 
   const innerW = Math.max(10, innerMaxX - innerMinX);
   const innerD = Math.max(10, innerMaxY - innerMinY);
@@ -552,9 +641,8 @@ export function buildGpxRibbonMeshes(params: {
         }
         const smoothCenterZ = smoothZProfile(rawCenterZ, zSmoothPasses);
 
-        const vertCount = n * PROFILE_COUNT;
-        const capTrisPerEnd = PROFILE_COUNT - 2;
-        const triCount = (n - 1) * PROFILE_COUNT * 2 + capTrisPerEnd * 2;
+        const vertCount = n * profileCount;
+        const triCount = (n - 1) * profileCount * 2 + capTrisPerEnd * 2;
 
         const positions = new Float32Array(vertCount * 3);
         const indices = new Uint32Array(triCount * 3);
@@ -606,9 +694,9 @@ export function buildGpxRibbonMeshes(params: {
             printDepthMm
           );
 
-          const baseV = i * PROFILE_COUNT;
-          for (let k = 0; k < PROFILE_COUNT; k++) {
-            const prof = RIDGE_PROFILE[k];
+          const baseV = i * profileCount;
+          for (let k = 0; k < profileCount; k++) {
+            const prof = activeProfile[k];
             const vx = clampX(cx + rx * (prof.u * localHw));
             const vy = clampY(cy + ry * (prof.u * localHw));
 
@@ -639,12 +727,12 @@ export function buildGpxRibbonMeshes(params: {
 
         let cursor = 0;
 
-        // Longitudinal quad strips around the closed 15-vertex profile ring
+        // Longitudinal quad strips around the closed profile ring
         for (let i = 0; i < n - 1; i++) {
-          const aBase = i * PROFILE_COUNT;
-          const bBase = (i + 1) * PROFILE_COUNT;
-          for (let side = 0; side < PROFILE_COUNT; side++) {
-            const sNext = (side + 1) % PROFILE_COUNT;
+          const aBase = i * profileCount;
+          const bBase = (i + 1) * profileCount;
+          for (let side = 0; side < profileCount; side++) {
+            const sNext = (side + 1) % profileCount;
             const a0 = aBase + side;
             const a1 = aBase + sNext;
             const b0 = bBase + side;
@@ -660,19 +748,19 @@ export function buildGpxRibbonMeshes(params: {
           }
         }
 
-        // Start cap (outward normal = -T)
-        for (let k = 1; k < PROFILE_COUNT - 1; k++) {
-          indices[cursor++] = 0;
-          indices[cursor++] = k + 1;
-          indices[cursor++] = k;
+        // Start cap (outward normal = -T) via earcut triangulation of the 2D profile
+        for (let t = 0; t < capTris.length; t += 3) {
+          indices[cursor++] = capTris[t];
+          indices[cursor++] = capTris[t + 1];
+          indices[cursor++] = capTris[t + 2];
         }
 
-        // End cap (outward normal = +T)
-        const eBase = (n - 1) * PROFILE_COUNT;
-        for (let k = 1; k < PROFILE_COUNT - 1; k++) {
-          indices[cursor++] = eBase;
-          indices[cursor++] = eBase + k;
-          indices[cursor++] = eBase + k + 1;
+        // End cap (outward normal = +T) — reversed winding
+        const eBase = (n - 1) * profileCount;
+        for (let t = 0; t < capTris.length; t += 3) {
+          indices[cursor++] = eBase + capTris[t];
+          indices[cursor++] = eBase + capTris[t + 2];
+          indices[cursor++] = eBase + capTris[t + 1];
         }
 
         segments.push({

@@ -1,6 +1,6 @@
-# TopoForge — Agent Instructions (`AGENTS.md`)
+# Topo by Friesen Gear — Agent Instructions (`AGENTS.md`)
 
-TopoForge is a browser-based CNC wood terrain & GPX-to-STL configurator with a 3-way split storefront/admin architecture.
+Topo by Friesen Gear (repo `befriesen/topoforge`) is a browser-based CNC wood terrain & GPX-to-STL configurator with a 3-way split storefront/admin architecture.
 - **Repository:** `https://github.com/befriesen/topoforge`
 - **Live static preview:** `https://befriesen.github.io/topoforge/` (Shop/Admin view: `#shop`; configure `ADMIN_PASSWORD` / `VITE_SHOP_PASSCODE_HASH` in prod)
 
@@ -13,8 +13,9 @@ TopoForge is a browser-based CNC wood terrain & GPX-to-STL configurator with a 3
 3. **CNC Stock & Machining Specs:**
    - Stock footprint: default `135 × 135 mm` hardwood (`walnut`, `maple`, `cherry`, `oak`), adjustable via numeric inputs (square or non-square `50–2000 mm` / up to `2 m`) in admin mode with saveable defaults and selectable size presets for shop & design modes; `6 mm` base thickness, **`15.5 mm` max carved relief cap**.
    - Tooling reference: `1/8"` (`3.175 mm`) roughing end mill + `0.3 mm` `30°` V-bit finishing/engraving tool.
-   - Smart vertical exaggeration: auto-targets **`13 mm`** relief (minimum `1.0×`, or as close to `1.0×` as fits within `15.5 mm`) **only** on initial load, search/preset selection, and GPX upload/auto-frame — **never** overwrite exaggeration when the user manually drags/resizes/rotates the selection box.
-   - Defaults: **Neutral** matte high-contrast preview (`materialMode = 'neutral'`), DEM smoothing `Off` (`0`), Auto-despike `Off`, Black shadowbox frame `On`, GPX raised ridge `2.0 mm` wide (`1.5 mm` min) × `2.0 mm` high with rounded crown & bottom fillet, GPX route smoothing **`1`** (`Off–10`).
+   - Vertical exaggeration: **uncapped** except by `maxPossibleExaggeration` (the maximum exaggeration that fits within `maxReliefMm`, default `15.5 mm`); defaults to **`1.5×`** unless `1.5×` exceeds `maxPossibleExaggeration`, in which case it uses `maxPossibleExaggeration` (applied on initial load, search/preset selection, and GPX upload/auto-frame — **never** overwrite exaggeration when the user manually drags/resizes/rotates the selection box).
+   - Defaults: **Neutral** matte high-contrast preview (`materialMode = 'neutral'`), DEM smoothing `Off` (`0`), Auto-despike `Off`, Black shadowbox frame `On`, GPX raised ridge `2.0 mm` wide (`1.5 mm` min) × `2.0 mm` high with rounded crown & bottom fillet (plus optional center **paint-pen groove** profile, `1.0 mm` wide × `0.5 mm` deep defaults), GPX route smoothing **`1`** (`Off–10`).
+   - Direct shop pricing: default **`100 USD`** (`FIXED_PRICE_CENTS=10000`, `CURRENCY=USD`) with **free shipping in the USA and Canada** (`SHIPPING_US_CENTS=0`, `SHIPPING_CA_CENTS=0`).
    - Bottom label plaque: **true vector Bezier geometry** (never rasterized heightfields) — CAM software handles V-carving directly from clean vector walls and flat floors. Plaque width fits text width + margin (`5.0 mm` min cap height).
    - Exported STL meshes must remain **100% watertight 2-manifold** solids (0 unmatched edges, 0 duplicate directed half-edges).
 

@@ -118,6 +118,12 @@ export interface ModelSettings {
   gpxDepthMm: number;
   /** GPX path smoothing strength (0 = Off, 1–10 spline & jitter smoothing) */
   gpxSmoothing: number;
+  /** Carve a center groove down the raised GPX ridge for paint-pen fill */
+  gpxGrooveEnabled: boolean;
+  /** Width of the center paint-pen groove in millimeters (default 1.0 mm) */
+  gpxGrooveWidthMm: number;
+  /** Depth of the center paint-pen groove in millimeters (default 0.5 mm) */
+  gpxGrooveDepthMm: number;
   /** Enable flat raised or lowered label plaque along bottom (south) edge */
   labelEnabled: boolean;
   /** Engraved label text on the bottom plaque */
@@ -162,7 +168,7 @@ export interface MeshStats {
   reliefCapped: boolean;
   /** Exact maximum vertical exaggeration possible before exceeding maxReliefMm */
   maxPossibleExaggeration: number;
-  /** Smart default exaggeration aiming for 13mm relief (or >= 1.0x / closest possible) */
+  /** Default vertical exaggeration (1.5x, or maxPossibleExaggeration if 1.5x is not possible) */
   recommendedExaggeration: number;
   /** Effective vertical exaggeration applied to the terrain */
   effectiveExaggeration: number;

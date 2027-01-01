@@ -803,6 +803,7 @@ function buildPreviewArrays(
         const vny = rIdx >= 0 ? ribbonNormals[rnOff + 1] : 0;
         const vnz = rIdx >= 0 ? ribbonNormals[rnOff + 2] : 1;
         const isCrownV = rIdx >= 0 && ribbonCrown[rIdx] === 1;
+        const isGrooveV = rIdx >= 0 && ribbonCrown[rIdx] === 2;
 
         previewNormals[outBase + v * 3] = vnx;
         previewNormals[outBase + v * 3 + 1] = vny;
@@ -817,7 +818,7 @@ function buildPreviewArrays(
           );
           const en = rIdx >= 0 ? ribbonElev[rIdx] : 0.5;
           const elevShade = 0.86 + en * 0.24;
-          const lift = isCrownV ? woodPalette.ridgeLift * 0.92 : 0.98;
+          const lift = isGrooveV ? 0.78 : isCrownV ? woodPalette.ridgeLift * 0.92 : 0.98;
           previewColors[outBase + v * 3] = Math.min(1, wr * elevShade * lift);
           previewColors[outBase + v * 3 + 1] = Math.min(1, wg * elevShade * lift);
           previewColors[outBase + v * 3 + 2] = Math.min(1, wb * elevShade * lift);
@@ -826,16 +827,18 @@ function buildPreviewArrays(
           const en = rIdx >= 0 ? ribbonElev[rIdx] : 0.5;
           const slopeFactor = 0.86 + 0.14 * Math.max(0, vnz);
           const baseShade = (0.36 + en * 0.38) * slopeFactor;
-          const shade = Math.max(0.24, Math.min(0.84, baseShade + (isCrownV ? 0.05 : -0.015)));
+          const delta = isGrooveV ? -0.09 : isCrownV ? 0.05 : -0.015;
+          const shade = Math.max(0.2, Math.min(0.84, baseShade + delta));
           previewColors[outBase + v * 3] = shade;
           previewColors[outBase + v * 3 + 1] = shade * 0.995;
           previewColors[outBase + v * 3 + 2] = shade * 0.985;
         } else {
           const tIdx = rIdx >= 0 ? ribbonTrack[rIdx] : -1;
           const [tr, tg, tb] = tIdx >= 0 && trackRgb[tIdx] ? trackRgb[tIdx] : [0.78, 0.35, 0.2];
-          previewColors[outBase + v * 3] = tr;
-          previewColors[outBase + v * 3 + 1] = tg;
-          previewColors[outBase + v * 3 + 2] = tb;
+          const mul = isGrooveV ? 0.74 : 1.0;
+          previewColors[outBase + v * 3] = tr * mul;
+          previewColors[outBase + v * 3 + 1] = tg * mul;
+          previewColors[outBase + v * 3 + 2] = tb * mul;
         }
       }
     }

@@ -9,7 +9,7 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - DATABASE_PATH=/app/data/topoforge.db
-      - BRAND_NAME=${BRAND_NAME:-TopoForge}
+      - BRAND_NAME=${BRAND_NAME:-Topo by Friesen Gear}
       - ETSY_DOMAIN=${ETSY_DOMAIN:-}
       - DIRECT_DOMAIN=${DIRECT_DOMAIN:-}
       - ADMIN_DOMAIN=${ADMIN_DOMAIN:-}
@@ -18,11 +18,11 @@ services:
       - ETSY_LISTING_URL=${ETSY_LISTING_URL:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - SESSION_SECRET=${SESSION_SECRET:-}
-      - FIXED_PRICE_CENTS=${FIXED_PRICE_CENTS:-14500}
-      - CURRENCY=${CURRENCY:-CAD}
-      - SHIPPING_NOTE=${SHIPPING_NOTE:-Hand-carved in Canada · Ships in 5–7 business days}
-      - SHIPPING_CA_CENTS=${SHIPPING_CA_CENTS:-1500}
-      - SHIPPING_US_CENTS=${SHIPPING_US_CENTS:-2200}
+      - FIXED_PRICE_CENTS=${FIXED_PRICE_CENTS:-10000}
+      - CURRENCY=${CURRENCY:-USD}
+      - SHIPPING_NOTE=${SHIPPING_NOTE:-Free shipping in the USA & Canada · Ships in 5–7 business days}
+      - SHIPPING_CA_CENTS=${SHIPPING_CA_CENTS:-0}
+      - SHIPPING_US_CENTS=${SHIPPING_US_CENTS:-0}
       - STRIPE_AUTOMATIC_TAX=${STRIPE_AUTOMATIC_TAX:-false}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}

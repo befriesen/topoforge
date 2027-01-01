@@ -32,21 +32,21 @@ import {
 } from './email.ts';
 
 const PORT = Number(process.env.PORT || 3000);
-const BRAND_NAME = process.env.BRAND_NAME || 'TopoForge';
+const BRAND_NAME = process.env.BRAND_NAME || 'Topo by Friesen Gear';
 const ETSY_LISTING_URL = process.env.ETSY_LISTING_URL?.trim() || '';
 const NOTIFY_ON_ETSY_DESIGN = process.env.NOTIFY_ON_ETSY_DESIGN === 'true';
-const FIXED_PRICE_CENTS = Number(process.env.FIXED_PRICE_CENTS || 14500);
-const CURRENCY = (process.env.CURRENCY || 'CAD').toUpperCase();
+const FIXED_PRICE_CENTS = Number(process.env.FIXED_PRICE_CENTS || 10000);
+const CURRENCY = (process.env.CURRENCY || 'USD').toUpperCase();
 const SHIPPING_NOTE =
-  process.env.SHIPPING_NOTE || 'Hand-carved in Canada · Ships in 5–7 business days';
+  process.env.SHIPPING_NOTE || 'Free shipping in the USA & Canada · Ships in 5–7 business days';
 const SHIPPING_CA_CENTS =
   process.env.SHIPPING_CA_CENTS !== undefined && process.env.SHIPPING_CA_CENTS !== ''
     ? Number(process.env.SHIPPING_CA_CENTS)
-    : null;
+    : 0;
 const SHIPPING_US_CENTS =
   process.env.SHIPPING_US_CENTS !== undefined && process.env.SHIPPING_US_CENTS !== ''
     ? Number(process.env.SHIPPING_US_CENTS)
-    : null;
+    : 0;
 const STRIPE_AUTOMATIC_TAX = process.env.STRIPE_AUTOMATIC_TAX === 'true';
 
 const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
@@ -347,7 +347,7 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
           shipping_rate_data: {
             type: 'fixed_amount',
             fixed_amount: { amount: Math.max(0, SHIPPING_US_CENTS), currency: CURRENCY.toLowerCase() },
-            display_name: SHIPPING_US_CENTS === 0 ? 'Free Tracked Shipping (US)' : 'US Tracked Shipping',
+            display_name: SHIPPING_US_CENTS === 0 ? 'Free Tracked Shipping (USA)' : 'USA Tracked Shipping',
             delivery_estimate: {
               minimum: { unit: 'business_day', value: 7 },
               maximum: { unit: 'business_day', value: 12 },
@@ -589,7 +589,7 @@ if (fs.existsSync(distEtsy) || fs.existsSync(distDirect) || fs.existsSync(distAd
 }
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`TopoForge server listening on http://0.0.0.0:${PORT}`);
+  console.log(`${BRAND_NAME} server listening on http://0.0.0.0:${PORT}`);
   console.log(`  Stripe Checkout: ${stripe ? 'LIVE/CONFIGURED' : 'DEMO MODE (set STRIPE_SECRET_KEY)'}`);
   console.log(`  Fixed Price:     ${(FIXED_PRICE_CENTS / 100).toFixed(2)} ${CURRENCY}`);
 });

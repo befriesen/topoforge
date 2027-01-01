@@ -5,7 +5,7 @@
 export function encodeBinaryStl(
   positions: Float32Array,
   indices: Uint32Array,
-  headerLabel = 'TopoForge Watertight Terrain STL (mm, Z-up)'
+  headerLabel = 'Topo by Friesen Gear Watertight Terrain STL (mm, Z-up)'
 ): ArrayBuffer {
   const triCount = Math.floor(indices.length / 3);
   const buffer = new ArrayBuffer(84 + triCount * 50);

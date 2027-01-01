@@ -283,7 +283,9 @@ export function OrdersDrawer({
                         })()}{' '}
                         · {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
                         {order.tracks.length > 0
-                          ? `${order.tracks.length} GPX (Raised ridge)`
+                          ? `${order.tracks.length} GPX (${
+                              order.settings.gpxGrooveEnabled ? 'Paint groove' : 'Raised ridge'
+                            })`
                           : 'No GPX'}
                       </div>
                       {order.engravingText && (
