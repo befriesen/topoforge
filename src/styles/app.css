@@ -2022,3 +2022,179 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
 }
 
 
+
+/* ==================== MAP MARKERS ==================== */
+.map-place-banner {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 14px;
+  border-radius: 999px;
+  background: rgba(24, 34, 31, 0.92);
+  color: #f8faf8;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(8px);
+}
+
+.map-place-done-btn {
+  border: none;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #18221f;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.map-place-done-btn:hover {
+  background: #e7efe9;
+}
+
+.map-user-marker {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+  cursor: grab;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  user-select: none;
+}
+
+.map-user-marker:active {
+  cursor: grabbing;
+}
+
+.map-user-marker.style-socket {
+  background: #b98932;
+  color: #ffffff;
+}
+
+.map-user-marker.style-hole {
+  background: #c84b31;
+  color: #ffffff;
+}
+
+.map-user-marker.style-emboss {
+  background: #1d5b4c;
+  color: #ffffff;
+}
+
+.map-user-marker.style-deboss {
+  background: #3a4f63;
+  color: #ffffff;
+}
+
+.map-user-marker.selected {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 3px rgba(29, 91, 76, 0.45), 0 4px 12px rgba(0, 0, 0, 0.38);
+  z-index: 6;
+}
+
+.map-user-marker-glyph {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.marker-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.marker-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.marker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.marker-list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.marker-list-item.active {
+  border-color: var(--accent-primary);
+  background: rgba(29, 91, 76, 0.06);
+}
+
+.marker-list-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.marker-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.marker-dot.style-socket {
+  background: #b98932;
+}
+
+.marker-dot.style-hole {
+  background: #c84b31;
+}
+
+.marker-dot.style-emboss {
+  background: #1d5b4c;
+}
+
+.marker-dot.style-deboss {
+  background: #3a4f63;
+}
+
+.marker-list-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.marker-list-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.marker-list-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}

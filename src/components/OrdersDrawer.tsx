@@ -291,6 +291,9 @@ export function OrdersDrawer({
                               order.settings.gpxGrooveEnabled ? 'Paint groove' : 'Raised ridge'
                             })`
                           : 'No GPX'}
+                        {order.markers && order.markers.length > 0
+                          ? ` · ${order.markers.length} marker${order.markers.length === 1 ? '' : 's'}`
+                          : ''}
                         {order.healStrokes && order.healStrokes.length > 0
                           ? ` · ${order.healStrokes.length} heal${order.healStrokes.length === 1 ? '' : 's'}`
                           : ''}

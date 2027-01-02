@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, CheckCircle2, Map as MapIcon, SlidersHorizontal, X } from 'lucide-react';
-import { ControlSidebar } from './components/ControlSidebar';
+import { ControlSidebar, type MarkerDraftPreset } from './components/ControlSidebar';
 import { DetailedModelView } from './components/DetailedModelView';
 import { ExamplePhotoModal } from './components/ExamplePhotoModal';
 import { HeaderBar } from './components/HeaderBar';
@@ -70,6 +70,7 @@ import type {
   ElevationSourcePreference,
   GeoBounds,
   GpxTrack,
+  MapMarker,
   ModelSettings,
   OrderStatus,
   PreviewMaterialMode,
@@ -148,6 +149,16 @@ export function App() {
   const [tracks, setTracks] = useState<GpxTrack[]>([]);
   const [pendingGpxTracks, setPendingGpxTracks] = useState<GpxTrack[] | null>(null);
   const [gpxError, setGpxError] = useState<string | null>(null);
+
+  const [markers, setMarkers] = useState<MapMarker[]>([]);
+  const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
+  const [placingMarker, setPlacingMarker] = useState(false);
+  const [markerPreset, setMarkerPreset] = useState<MarkerDraftPreset>({
+    style: 'socket',
+    shape: 'star',
+    diameterMm: 3.0,
+    depthMm: 1.5,
+  });
 
   const [paddedGrid, setPaddedGrid] = useState<{
     grid: ElevationGrid;
@@ -578,7 +589,8 @@ export function App() {
           materialMode,
           appMode === 'shop',
           labelData,
-          healStrokes
+          healStrokes,
+          markers
         );
         if (cancelled) {
           built.previewGeometry.dispose();
@@ -631,6 +643,7 @@ export function App() {
     appMode,
     previewQuality,
     healStrokes,
+    markers,
     committedBoundsKey,
     activeOrderId,
   ]);
@@ -692,7 +705,8 @@ export function App() {
           materialMode,
           true,
           prodLabelData,
-          healStrokes
+          healStrokes,
+          markers
         );
         prodBuilt.previewGeometry.dispose();
         modelForExport = prodBuilt;
@@ -726,6 +740,7 @@ export function App() {
     locationLabel,
     activeOrderId,
     healStrokes,
+    markers,
   ]);
 
   useEffect(() => {
@@ -1012,7 +1027,51 @@ export function App() {
     setTracks((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const handlePlaceMarkerAt = useCallback(
+    (lat: number, lon: number) => {
+      const id = `mk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const next: MapMarker = {
+        id,
+        lat,
+        lon,
+        style: markerPreset.style,
+        shape: markerPreset.shape,
+        diameterMm: markerPreset.diameterMm,
+        depthMm: markerPreset.depthMm,
+      };
+      setMarkers((prev) => [...prev, next]);
+      setSelectedMarkerId(id);
+    },
+    [markerPreset]
+  );
+
+  const handleAddMarkerAtCenter = useCallback(() => {
+    const cLat = (liveBounds.north + liveBounds.south) * 0.5;
+    const cLon = (liveBounds.east + liveBounds.west) * 0.5;
+    handlePlaceMarkerAt(cLat, cLon);
+  }, [liveBounds, handlePlaceMarkerAt]);
+
+  const handleUpdateMarker = useCallback((id: string, patch: Partial<MapMarker>) => {
+    setMarkers((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }, []);
+
+  const handleMoveMarker = useCallback((id: string, lat: number, lon: number) => {
+    setMarkers((prev) => prev.map((m) => (m.id === id ? { ...m, lat, lon } : m)));
+  }, []);
+
+  const handleRemoveMarker = useCallback((id: string) => {
+    setMarkers((prev) => prev.filter((m) => m.id !== id));
+    setSelectedMarkerId((prev) => (prev === id ? null : prev));
+  }, []);
+
+  const handleClearMarkers = useCallback(() => {
+    setMarkers([]);
+    setSelectedMarkerId(null);
+    setPlacingMarker(false);
+  }, []);
+
   const handleOpenDetailedView = useCallback(() => {
+    setPlacingMarker(false);
     setPreviewQuality('full');
     setDetailedViewOpen(true);
   }, []);
@@ -1045,6 +1104,7 @@ export function App() {
       setSubmitError(null);
       const visibleTracks = tracks.filter((t) => t.visible);
       const savedHealStrokes = healStrokes.length > 0 ? healStrokes : undefined;
+      const savedMarkers = markers.length > 0 ? markers : undefined;
 
       try {
         if (IS_ETSY_SITE) {
@@ -1059,6 +1119,7 @@ export function App() {
             settings: { ...settings },
             tracks: visibleTracks,
             healStrokes: savedHealStrokes,
+            markers: savedMarkers,
             previewDataUrl: pendingSnapshot,
           });
           setSubmittedOrder({
@@ -1076,6 +1137,7 @@ export function App() {
             settings: { ...settings },
             tracks: visibleTracks,
             healStrokes: savedHealStrokes,
+            markers: savedMarkers,
             previewDataUrl: pendingSnapshot,
           });
           return;
@@ -1095,6 +1157,7 @@ export function App() {
             settings: { ...settings },
             tracks: visibleTracks,
             healStrokes: savedHealStrokes,
+            markers: savedMarkers,
             previewDataUrl: pendingSnapshot,
           });
 
@@ -1121,6 +1184,7 @@ export function App() {
             settings: { ...settings },
             tracks: visibleTracks,
             healStrokes: savedHealStrokes,
+            markers: savedMarkers,
             previewDataUrl: pendingSnapshot,
           });
           return;
@@ -1143,6 +1207,7 @@ export function App() {
           settings: { ...settings },
           tracks: visibleTracks,
           healStrokes: savedHealStrokes,
+          markers: savedMarkers,
           previewDataUrl: pendingSnapshot,
         };
         const updated = orderStore.saveOrder(order);
@@ -1155,11 +1220,21 @@ export function App() {
         setSubmittingOrder(false);
       }
     },
-    [woodSpecies, locationLabel, committedBounds, settings, tracks, healStrokes, pendingSnapshot]
+    [
+      woodSpecies,
+      locationLabel,
+      committedBounds,
+      settings,
+      tracks,
+      healStrokes,
+      markers,
+      pendingSnapshot,
+    ]
   );
 
   const handleLoadOrder = useCallback((order: CustomerOrder) => {
     autoApplyExagRef.current = false;
+    setPlacingMarker(false);
     const dirty = userDirtyKeysRef.current;
     dirty.add('bounds');
     dirty.add('woodSpecies');
@@ -1189,6 +1264,8 @@ export function App() {
     });
     setTracks(order.tracks);
     setHealStrokes(order.healStrokes ?? []);
+    setMarkers(order.markers ?? []);
+    setSelectedMarkerId(null);
     setLiveBounds({ ...order.bounds });
     setCommittedBounds({ ...order.bounds });
     setPreviewQuality('full');
@@ -1406,6 +1483,10 @@ export function App() {
           materialMode={materialMode}
           elevationPref={elevationPref}
           tracks={tracks}
+          markers={markers}
+          selectedMarkerId={selectedMarkerId}
+          placingMarker={placingMarker}
+          markerPreset={markerPreset}
           stats={solidModel?.stats ?? null}
           gpxError={gpxError}
           canAct={Boolean(solidModel && !isLoading)}
@@ -1427,6 +1508,13 @@ export function App() {
           onLoadSampleGpx={handleLoadSampleGpx}
           onToggleTrackVisibility={handleToggleTrackVisibility}
           onRemoveTrack={handleRemoveTrack}
+          onTogglePlacingMarker={() => setPlacingMarker((v) => !v)}
+          onAddMarkerAtCenter={handleAddMarkerAtCenter}
+          onMarkerPresetChange={(patch) => setMarkerPreset((prev) => ({ ...prev, ...patch }))}
+          onSelectMarker={setSelectedMarkerId}
+          onUpdateMarker={handleUpdateMarker}
+          onRemoveMarker={handleRemoveMarker}
+          onClearMarkers={handleClearMarkers}
           onOpenOrderModal={handleOpenDetailedView}
           onDownloadStl={() => void handleDownloadStl()}
         />
@@ -1439,6 +1527,9 @@ export function App() {
             labelEnabled={settings.labelEnabled}
             basemap={basemap}
             tracks={tracks}
+            markers={markers}
+            selectedMarkerId={selectedMarkerId}
+            placingMarker={placingMarker}
             fitRequestVersion={fitRequestVersion}
             visible={viewMode === 'split' || viewMode === 'map'}
             appMode={appMode}
@@ -1455,6 +1546,10 @@ export function App() {
               setPreviewQuality('fast');
             }}
             onRotationChange={(deg) => handleSettingsChange({ rotationDeg: deg })}
+            onPlaceMarkerAt={handlePlaceMarkerAt}
+            onSelectMarker={setSelectedMarkerId}
+            onMoveMarker={handleMoveMarker}
+            onCancelPlaceMarker={() => setPlacingMarker(false)}
           />
 
           <Preview3DPane
@@ -1526,6 +1621,7 @@ export function App() {
         woodSpecies={woodSpecies}
         settings={settings}
         tracks={tracks}
+        markers={markers}
         stats={solidModel?.stats ?? null}
         storeConfig={storeConfig}
         etsyListingUrl={etsyListingUrl}

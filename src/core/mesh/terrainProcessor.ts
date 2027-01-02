@@ -5,11 +5,17 @@ import type {
   ElevationGrid,
   GpxTrack,
   LabelVectorPolygon,
+  MapMarker,
   ModelSettings,
   VectorLabelData,
 } from '../types';
 import { applyAutoDespike, applySpotHealStrokes } from './demRepair';
 import { buildGpxRibbonMeshes, type RibbonSegmentMesh } from './gpxRibbon';
+import {
+  applyMarkerCutoutsToTerrain,
+  buildEmbossedMarkerMeshes,
+  type MarkerShellMesh,
+} from './markersMesh';
 
 export interface ProcessedPlaque {
   /** Terrain grid cutout: rows >= splitRow and cols in [splitColLeft, splitColRight] */
@@ -56,6 +62,10 @@ export interface ProcessedTerrain {
   contourMask: Float32Array;
   /** Watertight 3D swept beveled ridge meshes for smoothed GPX tracks */
   ribbonMeshes: RibbonSegmentMesh[];
+  /** Watertight 3D beveled solid shells for embossed map markers */
+  markerMeshes: MarkerShellMesh[];
+  /** Per-vertex mask for recessed map markers (0 = none, 1 = deboss/hole, 2 = brass ball socket) */
+  markerMask: Uint8Array;
   /** Optional high-res bottom engraved label plaque stitched into the terrain */
   plaque: ProcessedPlaque | null;
   /** 0..1 intensity of integral raised perimeter frame */
@@ -134,7 +144,8 @@ export function processTerrain(
   tracks: GpxTrack[],
   settings: ModelSettings,
   labelData: VectorLabelData | null = null,
-  healStrokes: DemHealStroke[] = []
+  healStrokes: DemHealStroke[] = [],
+  markers: MapMarker[] = []
 ): ProcessedTerrain {
   const { cols, rows, bounds, widthMeters, heightMeters } = grid;
   const count = cols * rows;
@@ -463,7 +474,28 @@ export function processTerrain(
     }
   }
 
-  // Final height & relief stats (including raised GPX ribbon peaks and plaque)
+  // 9. Apply map markers (deboss shapes, 3mm brass ball hemisphere sockets, peg holes + 3D embossed shells)
+  const markerParams = {
+    markers,
+    bounds,
+    rotationDeg: settings.rotationDeg ?? 0,
+    cols,
+    rows,
+    printWidthMm,
+    printDepthMm,
+    innerMinX,
+    innerMaxX,
+    innerMinY,
+    innerMaxY,
+    heightsMm,
+    elevNorm,
+    frameMask,
+    maxAllowedZ,
+  };
+  const markerMask = applyMarkerCutoutsToTerrain(markerParams);
+  const markerMeshes = buildEmbossedMarkerMeshes(markerParams);
+
+  // Final height & relief stats (including raised GPX ribbon peaks, embossed markers, and plaque)
   let maxHeightMm = settings.baseThicknessMm;
   let maxTerrainOnlyMm = settings.baseThicknessMm;
   for (let i = 0; i < count; i++) {
@@ -481,6 +513,13 @@ export function processTerrain(
   for (const seg of ribbonResult.segments) {
     for (let i = 2; i < seg.positions.length; i += 3) {
       const z = seg.positions[i];
+      if (z > maxHeightMm) maxHeightMm = z;
+      if (z > maxTerrainOnlyMm) maxTerrainOnlyMm = z;
+    }
+  }
+  for (const shell of markerMeshes) {
+    for (let i = 2; i < shell.positions.length; i += 3) {
+      const z = shell.positions[i];
       if (z > maxHeightMm) maxHeightMm = z;
       if (z > maxTerrainOnlyMm) maxTerrainOnlyMm = z;
     }
@@ -509,6 +548,8 @@ export function processTerrain(
     waterMask,
     contourMask,
     ribbonMeshes: ribbonResult.segments,
+    markerMeshes,
+    markerMask,
     plaque,
     frameMask,
     gpxCoverageCount: ribbonResult.gpxCoverageCount,

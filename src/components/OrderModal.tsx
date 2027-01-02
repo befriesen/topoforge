@@ -19,6 +19,7 @@ import { IS_DIRECT_SITE, IS_ETSY_SITE } from '../core/siteMode';
 import type {
   CustomerOrder,
   GpxTrack,
+  MapMarker,
   MeshStats,
   ModelSettings,
   StoreConfig,
@@ -31,6 +32,7 @@ interface OrderModalProps {
   woodSpecies: WoodSpeciesId;
   settings: ModelSettings;
   tracks: GpxTrack[];
+  markers: MapMarker[];
   stats: MeshStats | null;
   storeConfig: StoreConfig | null;
   etsyListingUrl?: string;
@@ -60,6 +62,7 @@ export function OrderModal({
   woodSpecies,
   settings,
   tracks,
+  markers,
   stats,
   storeConfig,
   etsyListingUrl,
@@ -318,6 +321,23 @@ export function OrderModal({
                         })`
                       : 'None (terrain only)'}
                   </span>
+                  {markers.length > 0 && (
+                    <span>
+                      <strong>Markers:</strong> {markers.length}{' '}
+                      {markers.length === 1 ? 'pin' : 'pins'} (
+                      {markers
+                        .map((m) =>
+                          m.style === 'socket'
+                            ? `${m.diameterMm.toFixed(1)}mm ball socket`
+                            : m.style === 'hole'
+                              ? `${m.diameterMm.toFixed(1)}mm peg hole`
+                              : `${m.style} ${m.shape}`
+                        )
+                        .slice(0, 3)
+                        .join(', ')}
+                      {markers.length > 3 ? ` +${markers.length - 3} more` : ''})
+                    </span>
+                  )}
                   {stats && (
                     <span>
                       <strong>Relief Depth:</strong> {stats.actualReliefMm.toFixed(1)} mm · Scale 1:

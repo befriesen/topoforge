@@ -85,6 +85,25 @@ export interface DemHealStroke {
   radiusMm: number;
 }
 
+export type MapMarkerStyle = 'emboss' | 'deboss' | 'socket' | 'hole';
+
+export type MapMarkerShape = 'circle' | 'star' | 'triangle' | 'diamond' | 'heart' | 'cross';
+
+export interface MapMarker {
+  id: string;
+  label?: string;
+  lat: number;
+  lon: number;
+  /** Physical CNC feature: raised emboss, recessed deboss, hemispherical ball socket, or cylindrical peg hole */
+  style: MapMarkerStyle;
+  /** 2D shape used for emboss / deboss styles (socket and hole are always circular) */
+  shape: MapMarkerShape;
+  /** Physical diameter in millimeters (e.g. 3.0mm for brass ball/peg, 5.0-8.0mm for shapes) */
+  diameterMm: number;
+  /** Height (emboss) or cut depth (deboss/socket/hole) in millimeters */
+  depthMm: number;
+}
+
 export type ViewMode = 'split' | 'map' | 'preview';
 
 export type AppMode = 'customer' | 'shop';
@@ -224,6 +243,8 @@ export interface CustomerOrder {
   tracks: GpxTrack[];
   /** Optional Spot Healing Brush touchup strokes painted on the Detailed Model screen */
   healStrokes?: DemHealStroke[];
+  /** Optional physical map markers (embossed/debossed shapes, 3mm brass ball sockets, peg holes) */
+  markers?: MapMarker[];
   /** Captured 3D WebGL preview snapshot data URL */
   previewDataUrl?: string;
   stripeSessionId?: string;

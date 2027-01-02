@@ -96,6 +96,58 @@ function buildGroovedProfile(
 }
 
 /**
+ * Evaluates the symmetric radial height & crown classification of a ProfilePoint[] at radial distance r in [0, 1].
+ * Used to revolve both the rounded ridge and the paint-groove rim wall cleanly around both ends of each track.
+ */
+function evalProfileRadial(
+  profile: ReadonlyArray<ProfilePoint>,
+  r: number
+): { h: number; crown: 0 | 1 | 2 } {
+  const halfStart = Math.floor(profile.length / 2);
+  const clampedR = Math.max(0, Math.min(1, r));
+  let prev = profile[halfStart];
+  for (let k = halfStart + 1; k < profile.length; k++) {
+    const cur = profile[k];
+    if (cur.buried) break;
+    if (clampedR <= cur.u + 1e-6) {
+      const span = Math.max(1e-6, cur.u - prev.u);
+      const t = Math.max(0, Math.min(1, (clampedR - prev.u) / span));
+      const h = prev.h + (cur.h - prev.h) * t;
+      const crown: 0 | 1 | 2 = t < 0.5 ? prev.crown : cur.crown;
+      return { h, crown };
+    }
+    prev = cur;
+  }
+  return { h: 0, crown: 0 };
+}
+
+/**
+ * Returns monotonically increasing sin(theta) ring positions in (0, 1) for semicircular rounded endcaps.
+ * When grooved, aligns ring stops with the groove wall & outer rim so the paint-pen channel is crisply capped.
+ */
+function buildCapSinSteps(profile: ReadonlyArray<ProfilePoint>, grooveEnabled: boolean): number[] {
+  if (!grooveEnabled) {
+    return [0.22, 0.42, 0.6, 0.76, 0.88, 0.96, 0.996];
+  }
+  const halfStart = Math.floor(profile.length / 2);
+  const stops: number[] = [];
+  for (let k = halfStart + 1; k < profile.length; k++) {
+    const pt = profile[k];
+    if (pt.buried || pt.u >= 0.995) continue;
+    stops.push(pt.u);
+  }
+  stops.push(0.96, 0.996);
+  // Deduplicate and keep strictly ascending
+  const out: number[] = [];
+  for (const s of stops.sort((a, b) => a - b)) {
+    if (out.length === 0 || s - out[out.length - 1] > 0.015) {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+/**
  * Triangulates any simple (including concave/grooved) 2D cross-section profile using earcut.
  * Returns index triples oriented CCW in (u, z) — which matches the Start Cap (-T outward normal).
  * Reversing each triple (a, c, b) matches the End Cap (+T outward normal).
@@ -558,6 +610,8 @@ export function buildGpxRibbonMeshes(params: {
     ? buildGroovedProfile(ridgeWidthMm, ridgeHeightMm, grooveWidthMm, grooveDepthMm)
     : RIDGE_PROFILE;
   const profileCount = activeProfile.length;
+  const capSinSteps = buildCapSinSteps(activeProfile, Boolean(grooveEnabled));
+  const capRingCount = capSinSteps.length;
   const capTris = triangulateProfileCap(activeProfile, ridgeWidthMm, ridgeHeightMm);
   const capTrisPerEnd = capTris.length / 3;
 
@@ -568,9 +622,9 @@ export function buildGpxRibbonMeshes(params: {
   const stepMm = Math.min(0.45, Math.max(0.24, ridgeWidthMm * 0.22));
   const zSmoothPasses = smoothing <= 0 ? 0 : Math.min(6, Math.max(1, Math.round(smoothing * 0.55)));
 
-  // Inset clip box slightly so the ribbon fillet & skirt stay strictly inside stock, frame, and above label plaque
+  // Inset clip box slightly so the ribbon fillet, rounded endcaps & skirt stay strictly inside stock, frame, and above label plaque
   const effectiveMinY = Math.max(innerMinY, plaqueMinY);
-  const clipMargin = Math.min(hw * 0.8, Math.min(innerW, innerD) * 0.08);
+  const clipMargin = Math.min(hw * 1.05, Math.min(innerW, innerD) * 0.08);
   const clipMinX = innerMinX + clipMargin;
   const clipMaxX = innerMaxX - clipMargin;
   const clipMinY = effectiveMinY + clipMargin;
@@ -616,6 +670,7 @@ export function buildGpxRibbonMeshes(params: {
         if (spline.length < 2) continue;
 
         const n = spline.length;
+        const totalRings = n + capRingCount * 2;
 
         const rawCenterZ = new Float32Array(n);
         const centerElevNorm = new Float32Array(n);
@@ -641,14 +696,95 @@ export function buildGpxRibbonMeshes(params: {
         }
         const smoothCenterZ = smoothZProfile(rawCenterZ, zSmoothPasses);
 
-        const vertCount = n * profileCount;
-        const triCount = (n - 1) * profileCount * 2 + capTrisPerEnd * 2;
+        const vertCount = totalRings * profileCount;
+        const triCount = (totalRings - 1) * profileCount * 2 + capTrisPerEnd * 2;
 
         const positions = new Float32Array(vertCount * 3);
         const indices = new Uint32Array(triCount * 3);
         const elevNorms = new Float32Array(vertCount);
         const isCrown = new Uint8Array(vertCount);
 
+        // Helper to write a semicircular rounded/groove-capped endcap ring at ringIndex
+        const writeCapRing = (
+          ringIndex: number,
+          endX: number,
+          endY: number,
+          endZ: number,
+          endEn: number,
+          outTx: number,
+          outTy: number,
+          rx: number,
+          ry: number,
+          sinT: number
+        ) => {
+          const cosT = Math.sqrt(Math.max(0.0025, 1 - sinT * sinT));
+          const cx = clampX(endX + outTx * (hw * sinT));
+          const cy = clampY(endY + outTy * (hw * sinT));
+          const localHw = hw * cosT;
+          const baseV = ringIndex * profileCount;
+
+          for (let k = 0; k < profileCount; k++) {
+            const prof = activeProfile[k];
+            const vx = clampX(cx + rx * (prof.u * localHw));
+            const vy = clampY(cy + ry * (prof.u * localHw));
+            const groundZ = sampleGridBilinear(
+              heightsMm,
+              cols,
+              rows,
+              vx,
+              vy,
+              printWidthMm,
+              printDepthMm
+            );
+
+            let vz: number;
+            let crownVal: 0 | 1 | 2 = 0;
+            if (prof.buried) {
+              vz = Math.max(0.3, Math.min(groundZ - 1.2, endZ - 0.6));
+            } else {
+              const rNorm = Math.min(1, Math.hypot(sinT, Math.abs(prof.u) * cosT));
+              const evalPt = evalProfileRadial(activeProfile, rNorm);
+              crownVal = evalPt.crown;
+              const refZ = groundZ * (1 - evalPt.h * 0.65) + endZ * (evalPt.h * 0.65);
+              vz = Math.min(maxAllowedZ, Math.max(0.45, refZ + evalPt.h * ridgeHeightMm));
+            }
+
+            const vIdx = baseV + k;
+            positions[vIdx * 3] = vx;
+            positions[vIdx * 3 + 1] = vy;
+            positions[vIdx * 3 + 2] = vz;
+            elevNorms[vIdx] = endEn;
+            isCrown[vIdx] = crownVal;
+          }
+        };
+
+        // Start tangent (pointing from spline[0] -> spline[1])
+        let sTx = spline[1].x - spline[0].x;
+        let sTy = spline[1].y - spline[0].y;
+        const sLen = Math.hypot(sTx, sTy) || 1;
+        sTx /= sLen;
+        sTy /= sLen;
+        const sRx = sTy;
+        const sRy = -sTx;
+
+        // Start cap rings: outermost tip (ring 0) inward toward spline[0] (ring capRingCount - 1)
+        for (let s = 0; s < capRingCount; s++) {
+          const sinT = capSinSteps[capRingCount - 1 - s];
+          writeCapRing(
+            s,
+            spline[0].x,
+            spline[0].y,
+            smoothCenterZ[0],
+            centerElevNorm[0],
+            -sTx,
+            -sTy,
+            sRx,
+            sRy,
+            sinT
+          );
+        }
+
+        // Main swept spline rings (ring indices capRingCount .. capRingCount + n - 1)
         for (let i = 0; i < n; i++) {
           const prev = spline[i > 0 ? i - 1 : 0];
           const next = spline[i < n - 1 ? i + 1 : n - 1];
@@ -667,13 +803,10 @@ export function buildGpxRibbonMeshes(params: {
           const cz = smoothCenterZ[i];
           const en = centerElevNorm[i];
 
-          const endScale = i === 0 || i === n - 1 ? 0.88 : 1.0;
-          const localHw = hw * endScale;
-
-          const leftEdgeX = clampX(cx - rx * localHw);
-          const leftEdgeY = clampY(cy - ry * localHw);
-          const rightEdgeX = clampX(cx + rx * localHw);
-          const rightEdgeY = clampY(cy + ry * localHw);
+          const leftEdgeX = clampX(cx - rx * hw);
+          const leftEdgeY = clampY(cy - ry * hw);
+          const rightEdgeX = clampX(cx + rx * hw);
+          const rightEdgeY = clampY(cy + ry * hw);
 
           const leftTerrainZ = sampleGridBilinear(
             heightsMm,
@@ -694,11 +827,11 @@ export function buildGpxRibbonMeshes(params: {
             printDepthMm
           );
 
-          const baseV = i * profileCount;
+          const baseV = (capRingCount + i) * profileCount;
           for (let k = 0; k < profileCount; k++) {
             const prof = activeProfile[k];
-            const vx = clampX(cx + rx * (prof.u * localHw));
-            const vy = clampY(cy + ry * (prof.u * localHw));
+            const vx = clampX(cx + rx * (prof.u * hw));
+            const vy = clampY(cy + ry * (prof.u * hw));
 
             // Interpolate local ground surface across the cross-section so the bottom fillet hugs side-slopes
             const uClamped = Math.max(-1, Math.min(1, prof.u));
@@ -725,10 +858,36 @@ export function buildGpxRibbonMeshes(params: {
           }
         }
 
+        // End tangent (pointing from spline[n - 2] -> spline[n - 1])
+        let eTx = spline[n - 1].x - spline[n - 2].x;
+        let eTy = spline[n - 1].y - spline[n - 2].y;
+        const eLen = Math.hypot(eTx, eTy) || 1;
+        eTx /= eLen;
+        eTy /= eLen;
+        const eRx = eTy;
+        const eRy = -eTx;
+
+        // End cap rings: outward from spline[n - 1] to outermost tip (ring totalRings - 1)
+        for (let s = 0; s < capRingCount; s++) {
+          const sinT = capSinSteps[s];
+          writeCapRing(
+            capRingCount + n + s,
+            spline[n - 1].x,
+            spline[n - 1].y,
+            smoothCenterZ[n - 1],
+            centerElevNorm[n - 1],
+            eTx,
+            eTy,
+            eRx,
+            eRy,
+            sinT
+          );
+        }
+
         let cursor = 0;
 
-        // Longitudinal quad strips around the closed profile ring
-        for (let i = 0; i < n - 1; i++) {
+        // Longitudinal quad strips around the closed profile ring (including both rounded endcaps)
+        for (let i = 0; i < totalRings - 1; i++) {
           const aBase = i * profileCount;
           const bBase = (i + 1) * profileCount;
           for (let side = 0; side < profileCount; side++) {
@@ -748,15 +907,15 @@ export function buildGpxRibbonMeshes(params: {
           }
         }
 
-        // Start cap (outward normal = -T) via earcut triangulation of the 2D profile
+        // Start tip closure (outward normal = -T) via earcut triangulation of the 2D profile
         for (let t = 0; t < capTris.length; t += 3) {
           indices[cursor++] = capTris[t];
           indices[cursor++] = capTris[t + 1];
           indices[cursor++] = capTris[t + 2];
         }
 
-        // End cap (outward normal = +T) — reversed winding
-        const eBase = (n - 1) * profileCount;
+        // End tip closure (outward normal = +T) — reversed winding
+        const eBase = (totalRings - 1) * profileCount;
         for (let t = 0; t < capTris.length; t += 3) {
           indices[cursor++] = eBase + capTris[t];
           indices[cursor++] = eBase + capTris[t + 2];

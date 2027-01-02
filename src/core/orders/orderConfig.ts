@@ -57,6 +57,7 @@ export function parseOrderConfigText(text: string): CustomerOrder {
     settings: candidate.settings,
     tracks: Array.isArray(candidate.tracks) ? candidate.tracks : [],
     healStrokes: Array.isArray(candidate.healStrokes) ? candidate.healStrokes : undefined,
+    markers: Array.isArray(candidate.markers) ? candidate.markers : undefined,
     previewDataUrl: candidate.previewDataUrl,
   };
 }
@@ -109,6 +110,22 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
             (t, i) => `  ${i + 1}. ${t.name} (${t.distanceKm.toFixed(1)} km, ${t.pointCount} pts)`
           ),
         ]),
+    ...(order.markers && order.markers.length > 0
+      ? [
+          ``,
+          `MAP MARKERS (${order.markers.length})`,
+          ...order.markers.map((m, i) => {
+            const kind =
+              m.style === 'socket'
+                ? '3mm Ball Socket (Hemisphere)'
+                : m.style === 'hole'
+                  ? 'Peg Hole (Cylindrical)'
+                  : `${m.style === 'emboss' ? 'Embossed' : 'Debossed'} ${m.shape}`;
+            const labelPart = m.label?.trim() ? ` "${m.label.trim()}"` : '';
+            return `  ${i + 1}.${labelPart} ${kind} — ${m.diameterMm.toFixed(1)} mm dia x ${m.depthMm.toFixed(1)} mm (${m.lat.toFixed(5)}, ${m.lon.toFixed(5)})`;
+          }),
+        ]
+      : []),
     ``,
     `MAP BOUNDS (WGS84)`,
     `  North:    ${order.bounds.north.toFixed(6)}`,

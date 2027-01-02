@@ -4,6 +4,7 @@ import type {
   DemHealStroke,
   GeoBounds,
   GpxTrack,
+  MapMarker,
   ModelSettings,
   OrderStatus,
   StoreConfig,
@@ -49,6 +50,7 @@ export async function submitEtsyDesign(payload: {
   settings: ModelSettings;
   tracks: GpxTrack[];
   healStrokes?: DemHealStroke[];
+  markers?: MapMarker[];
   previewDataUrl?: string;
 }): Promise<{ id: string; createdAt: string }> {
   return apiJson('/api/designs', {
@@ -75,6 +77,7 @@ export async function submitDirectCheckout(payload: {
   settings: ModelSettings;
   tracks: GpxTrack[];
   healStrokes?: DemHealStroke[];
+  markers?: MapMarker[];
   previewDataUrl?: string;
 }): Promise<{ orderId: string; checkoutUrl: string | null; stripeLive: boolean }> {
   return apiJson('/api/checkout', {

@@ -17,7 +17,7 @@ import {
   localMetersToGeo,
   projectGeoToLocalUV,
 } from '../core/geoRotation';
-import type { AppMode, BasemapId, GeoBounds, GpxTrack } from '../core/types';
+import type { AppMode, BasemapId, GeoBounds, GpxTrack, MapMarker } from '../core/types';
 import { SaveDefaultButton } from './SaveDefaultButton';
 
 // Critical for MapLibre GL v6 + Vite bundling: point directly to the emitted worker bundle
@@ -30,6 +30,9 @@ interface MapPaneProps {
   labelEnabled: boolean;
   basemap: BasemapId;
   tracks: GpxTrack[];
+  markers: MapMarker[];
+  selectedMarkerId: string | null;
+  placingMarker: boolean;
   fitRequestVersion: number;
   visible: boolean;
   appMode?: AppMode;
@@ -41,6 +44,10 @@ interface MapPaneProps {
   onBoundsLiveChange: (bounds: GeoBounds) => void;
   onBoundsCommit: (bounds: GeoBounds) => void;
   onRotationChange: (deg: number) => void;
+  onPlaceMarkerAt: (lat: number, lon: number) => void;
+  onSelectMarker: (id: string) => void;
+  onMoveMarker: (id: string, lat: number, lon: number) => void;
+  onCancelPlaceMarker: () => void;
 }
 
 const BASEMAP_CONFIGS: Record<
@@ -291,6 +298,9 @@ export function MapPane({
   labelEnabled,
   basemap,
   tracks,
+  markers,
+  selectedMarkerId,
+  placingMarker,
   fitRequestVersion,
   visible,
   appMode = 'customer',
@@ -302,6 +312,10 @@ export function MapPane({
   onBoundsLiveChange,
   onBoundsCommit,
   onRotationChange,
+  onPlaceMarkerAt,
+  onSelectMarker,
+  onMoveMarker,
+  onCancelPlaceMarker,
 }: MapPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -311,6 +325,9 @@ export function MapPane({
   tilted3DRef.current = tilted3D;
 
   const handlesRef = useRef<Record<HandleKey, maplibregl.Marker> | null>(null);
+  const markerPinsRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const placingMarkerRef = useRef(placingMarker);
+  placingMarkerRef.current = placingMarker;
 
   // Latest props in refs for MapLibre drag callbacks
   const boundsRef = useRef(bounds);
@@ -325,8 +342,22 @@ export function MapPane({
   tracksRef.current = tracks;
   const basemapRef = useRef(basemap);
   basemapRef.current = basemap;
-  const callbacksRef = useRef({ onBoundsLiveChange, onBoundsCommit });
-  callbacksRef.current = { onBoundsLiveChange, onBoundsCommit };
+  const callbacksRef = useRef({
+    onBoundsLiveChange,
+    onBoundsCommit,
+    onPlaceMarkerAt,
+    onSelectMarker,
+    onMoveMarker,
+    onCancelPlaceMarker,
+  });
+  callbacksRef.current = {
+    onBoundsLiveChange,
+    onBoundsCommit,
+    onPlaceMarkerAt,
+    onSelectMarker,
+    onMoveMarker,
+    onCancelPlaceMarker,
+  };
 
   const draggingRef = useRef(false);
   const dragStartRef = useRef<{
@@ -816,6 +847,121 @@ export function MapPane({
     );
   }, [tracks]);
 
+  // Render draggable physical map markers on the MapLibre map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const existing = markerPinsRef.current;
+    const nextIds = new Set(markers.map((m) => m.id));
+
+    for (const [id, pin] of existing.entries()) {
+      if (!nextIds.has(id)) {
+        pin.remove();
+        existing.delete(id);
+      }
+    }
+
+    const styleSymbols: Record<MapMarker['style'], string> = {
+      socket: '●',
+      hole: '◎',
+      emboss: '▲',
+      deboss: '▽',
+    };
+    const shapeSymbols: Record<MapMarker['shape'], string> = {
+      circle: '●',
+      star: '★',
+      triangle: '▲',
+      diamond: '◆',
+      heart: '♥',
+      cross: '✕',
+    };
+
+    markers.forEach((m, idx) => {
+      const isSelected = m.id === selectedMarkerId;
+      const symbol =
+        m.style === 'emboss' || m.style === 'deboss'
+          ? shapeSymbols[m.shape]
+          : styleSymbols[m.style];
+      const existingPin = existing.get(m.id);
+
+      if (existingPin) {
+        const ll = existingPin.getLngLat();
+        if (Math.abs(ll.lat - m.lat) > 1e-6 || Math.abs(ll.lng - m.lon) > 1e-6) {
+          existingPin.setLngLat([m.lon, m.lat]);
+        }
+        const el = existingPin.getElement();
+        el.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
+        el.innerHTML = `<span class="map-user-marker-glyph">${symbol}</span>`;
+        el.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
+      } else {
+        const el = document.createElement('div');
+        el.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
+        el.innerHTML = `<span class="map-user-marker-glyph">${symbol}</span>`;
+        el.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          callbacksRef.current.onSelectMarker(m.id);
+        });
+
+        const pin = new maplibregl.Marker({ element: el, draggable: true })
+          .setLngLat([m.lon, m.lat])
+          .addTo(map);
+        pin.on('dragstart', () => {
+          callbacksRef.current.onSelectMarker(m.id);
+        });
+        pin.on('dragend', () => {
+          const pos = pin.getLngLat();
+          callbacksRef.current.onMoveMarker(m.id, clampLat(pos.lat), normalizeLon(pos.lng));
+        });
+        existing.set(m.id, pin);
+      }
+    });
+  }, [markers, selectedMarkerId]);
+
+  // Cleanup marker pins on unmount
+  useEffect(() => {
+    const pins = markerPinsRef.current;
+    return () => {
+      for (const pin of pins.values()) {
+        pin.remove();
+      }
+      pins.clear();
+    };
+  }, []);
+
+  // Click-to-place marker mode on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const canvas = map.getCanvas();
+    canvas.style.cursor = placingMarker ? 'crosshair' : '';
+
+    if (!placingMarker) return;
+
+    const onMapClick = (e: maplibregl.MapMouseEvent) => {
+      if (!placingMarkerRef.current) return;
+      callbacksRef.current.onPlaceMarkerAt(
+        clampLat(e.lngLat.lat),
+        normalizeLon(e.lngLat.lng)
+      );
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        callbacksRef.current.onCancelPlaceMarker();
+      }
+    };
+
+    map.on('click', onMapClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      map.off('click', onMapClick);
+      window.removeEventListener('keydown', onKeyDown);
+      canvas.style.cursor = '';
+    };
+  }, [placingMarker]);
+
   const handleToggle3DTilt = () => {
     const next = !tilted3D;
     setTilted3D(next);
@@ -881,6 +1027,19 @@ export function MapPane({
           </div>
         </div>
       </div>
+
+      {placingMarker && (
+        <div className="map-place-banner" role="status">
+          <span>Click anywhere on the map to drop a marker</span>
+          <button
+            type="button"
+            className="map-place-done-btn"
+            onClick={onCancelPlaceMarker}
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 

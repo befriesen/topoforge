@@ -199,6 +199,13 @@ export function buildSolidMeshRaw(
     ribbonTriCount += seg.indices.length / 3;
   }
 
+  let markerVertexCount = 0;
+  let markerTriCount = 0;
+  for (const shell of terrain.markerMeshes) {
+    markerVertexCount += shell.positions.length / 3;
+    markerTriCount += shell.indices.length / 3;
+  }
+
   const cutoutQuads = plaque
     ? (rows - 1 - plaque.splitRow) * (plaque.splitColRight - plaque.splitColLeft)
     : 0;
@@ -209,8 +216,8 @@ export function buildSolidMeshRaw(
   const bottomTriCount = P;
   const baseTriCount = topTriCount + wallTriCount + bottomTriCount;
 
-  const totalVertices = baseVertices + ribbonVertexCount;
-  const totalTriangles = baseTriCount + ribbonTriCount;
+  const totalVertices = baseVertices + ribbonVertexCount + markerVertexCount;
+  const totalTriangles = baseTriCount + ribbonTriCount + markerTriCount;
 
   const stlPositions = new Float32Array(totalVertices * 3);
   const stlIndices = new Uint32Array(totalTriangles * 3);
@@ -321,6 +328,17 @@ export function buildSolidMeshRaw(
     vCursor += seg.positions.length / 3;
   }
 
+  // Append watertight 3D beveled embossed map marker shells
+  const ribbonEndTriCount = baseTriCount + ribbonTriCount;
+  for (const shell of terrain.markerMeshes) {
+    stlPositions.set(shell.positions, vCursor * 3);
+    const shellIdx = shell.indices;
+    for (let i = 0; i < shellIdx.length; i++) {
+      stlIndices[triCursor++] = vCursor + shellIdx[i];
+    }
+    vCursor += shell.positions.length / 3;
+  }
+
   const { previewPositions, previewNormals, previewColors } = buildPreviewArrays(
     terrain,
     tracks,
@@ -330,7 +348,9 @@ export function buildSolidMeshRaw(
     terrainTopTriCount,
     topTriCount,
     baseTriCount,
+    ribbonEndTriCount,
     baseVertices,
+    ribbonVertexCount,
     terrainTopVertCount,
     plaqueMesh?.triKinds ?? null
   );
@@ -403,7 +423,9 @@ function buildPreviewArrays(
   terrainTopTriCount: number,
   topTriCount: number,
   baseTriCount: number,
+  ribbonEndTriCount: number,
   baseVertices: number,
+  ribbonVertexCount: number,
   terrainTopVertCount: number,
   plaqueTriKinds: Uint8Array | null
 ): {
@@ -420,6 +442,7 @@ function buildPreviewArrays(
     waterMask,
     contourMask,
     ribbonMeshes,
+    markerMask,
     frameMask,
   } = terrain;
   const terrainRows = rows;
@@ -576,13 +599,33 @@ function buildPreviewArrays(
       b *= dark;
     }
 
+    const mm = markerMask[i];
+    if (mm === 1) {
+      // Recessed deboss or peg-hole interior
+      const dark = isNeutral ? 0.66 : 0.7;
+      r *= dark;
+      g *= dark;
+      b *= dark;
+    } else if (mm === 2) {
+      // Hemispherical brass-ball socket interior
+      if (isNeutral) {
+        r = r * 0.62;
+        g = g * 0.62;
+        b = b * 0.61;
+      } else {
+        r *= 0.66;
+        g *= 0.64;
+        b *= 0.58;
+      }
+    }
+
     topColors[i * 3] = r;
     topColors[i * 3 + 1] = g;
     topColors[i * 3 + 2] = b;
   }
 
   // Pre-build flat metadata arrays for ribbon vertices so preview coloring is O(1)
-  const ribbonVertTotal = stlPositions.length / 3 - baseVertices;
+  const ribbonVertTotal = ribbonVertexCount;
   const ribbonElev = new Float32Array(Math.max(0, ribbonVertTotal));
   const ribbonCrown = new Uint8Array(Math.max(0, ribbonVertTotal));
   const ribbonTrack = new Int16Array(Math.max(0, ribbonVertTotal));
@@ -600,7 +643,7 @@ function buildPreviewArrays(
   // Smooth vertex normals for the rounded-top + filleted GPX ribbon shell
   const ribbonNormals = new Float32Array(Math.max(0, ribbonVertTotal) * 3);
   if (ribbonVertTotal > 0) {
-    for (let t = baseTriCount; t < totalTriCount; t++) {
+    for (let t = baseTriCount; t < ribbonEndTriCount; t++) {
       const i0 = stlIndices[t * 3];
       const i1 = stlIndices[t * 3 + 1];
       const i2 = stlIndices[t * 3 + 2];
@@ -792,7 +835,7 @@ function buildPreviewArrays(
           previewColors[outBase + v * 3 + 2] = 0.32;
         }
       }
-    } else {
+    } else if (t < ribbonEndTriCount) {
       // Swept 3D GPX ridge ribbon triangles with smooth vertex normals across rounded top & fillet
       const verts = [i0, i1, i2];
       for (let v = 0; v < 3; v++) {
@@ -839,6 +882,53 @@ function buildPreviewArrays(
           previewColors[outBase + v * 3] = tr * mul;
           previewColors[outBase + v * 3 + 1] = tg * mul;
           previewColors[outBase + v * 3 + 2] = tb * mul;
+        }
+      }
+    } else {
+      // Watertight 3D embossed map marker shells with crisp faceted normals
+      const e1x = bx - ax;
+      const e1y = by - ay;
+      const e1z = bz - az;
+      const e2x = cx - ax;
+      const e2y = cy - ay;
+      const e2z = cz - az;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const isTopFace = nz > 0.85;
+      const verts = [i0, i1, i2];
+      for (let v = 0; v < 3; v++) {
+        const vi = verts[v];
+        previewNormals[outBase + v * 3] = nx;
+        previewNormals[outBase + v * 3 + 1] = ny;
+        previewNormals[outBase + v * 3 + 2] = nz;
+
+        if (woodPalette) {
+          const [wr, wg, wb] = sampleWoodGrain(
+            stlPositions[vi * 3],
+            stlPositions[vi * 3 + 1],
+            stlPositions[vi * 3 + 2],
+            woodPalette
+          );
+          const lift = isTopFace ? Math.min(1.22, woodPalette.ridgeLift * 0.96) : 0.92;
+          previewColors[outBase + v * 3] = Math.min(1, wr * lift);
+          previewColors[outBase + v * 3 + 1] = Math.min(1, wg * lift);
+          previewColors[outBase + v * 3 + 2] = Math.min(1, wb * lift);
+        } else if (isNeutral) {
+          const shade = isTopFace ? 0.72 : 0.56;
+          previewColors[outBase + v * 3] = shade;
+          previewColors[outBase + v * 3 + 1] = shade * 0.995;
+          previewColors[outBase + v * 3 + 2] = shade * 0.985;
+        } else {
+          const shade = isTopFace ? 0.88 : 0.72;
+          previewColors[outBase + v * 3] = 0.85 * shade;
+          previewColors[outBase + v * 3 + 1] = 0.64 * shade;
+          previewColors[outBase + v * 3 + 2] = 0.28 * shade;
         }
       }
     }

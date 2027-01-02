@@ -241,6 +241,39 @@ function sanitizeHealStrokes(raw: unknown): unknown[] | undefined {
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
+const VALID_MARKER_STYLES = new Set(['emboss', 'deboss', 'socket', 'hole']);
+const VALID_MARKER_SHAPES = new Set(['circle', 'star', 'triangle', 'diamond', 'heart', 'cross']);
+
+function sanitizeMarkers(raw: unknown): unknown[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const cleaned = raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .slice(0, 100)
+    .map((item, idx) => {
+      const style =
+        typeof item.style === 'string' && VALID_MARKER_STYLES.has(item.style)
+          ? item.style
+          : 'socket';
+      const shape =
+        typeof item.shape === 'string' && VALID_MARKER_SHAPES.has(item.shape)
+          ? item.shape
+          : 'circle';
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, 40) : undefined;
+      return {
+        id: typeof item.id === 'string' ? item.id.slice(0, 64) : `marker-${idx}`,
+        ...(label ? { label } : {}),
+        lat: Number(item.lat),
+        lon: Number(item.lon),
+        style,
+        shape,
+        diameterMm: Math.max(1.5, Math.min(20, Number(item.diameterMm) || 3.0)),
+        depthMm: Math.max(0.2, Math.min(10, Number(item.depthMm) || 1.5)),
+      };
+    })
+    .filter((m) => Number.isFinite(m.lat) && Number.isFinite(m.lon));
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 app.post('/api/designs', rateLimit(20), (req, res) => {
   const body = req.body as Partial<StoredOrderRecord> & { honeypot?: string };
   if (body.honeypot && String(body.honeypot).trim() !== '') {
@@ -272,6 +305,7 @@ app.post('/api/designs', rateLimit(20), (req, res) => {
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
     healStrokes: sanitizeHealStrokes(body.healStrokes),
+    markers: sanitizeMarkers(body.markers),
     previewDataUrl:
       typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
         ? body.previewDataUrl.slice(0, 600_000)
@@ -330,6 +364,7 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
     healStrokes: sanitizeHealStrokes(body.healStrokes),
+    markers: sanitizeMarkers(body.markers),
     previewDataUrl:
       typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
         ? body.previewDataUrl.slice(0, 600_000)
@@ -532,6 +567,7 @@ app.post('/api/admin/orders/import', requireAdmin, (req, res) => {
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
     healStrokes: sanitizeHealStrokes(body.healStrokes),
+    markers: sanitizeMarkers(body.markers),
     previewDataUrl: body.previewDataUrl,
   };
   insertOrder(record);

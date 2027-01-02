@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  MapPin,
   Maximize2,
   Plus,
   Square,
@@ -29,6 +30,7 @@ import {
   MAX_LABEL_FONT_MM,
   MIN_LABEL_FONT_MM,
 } from '../core/mesh/labelVector';
+import { MARKER_SHAPE_META, MARKER_STYLE_META } from '../core/mesh/markersMesh';
 import { WOOD_PALETTES } from '../core/mesh/buildSolidMesh';
 import { IS_STATIC_SITE } from '../core/siteMode';
 import type {
@@ -37,6 +39,9 @@ import type {
   GeoBounds,
   GpxTrack,
   LabelFontId,
+  MapMarker,
+  MapMarkerShape,
+  MapMarkerStyle,
   MeshStats,
   ModelSettings,
   PreviewMaterialMode,
@@ -44,6 +49,13 @@ import type {
 } from '../core/types';
 import { SaveDefaultButton } from './SaveDefaultButton';
 import { StockSizeControl } from './StockSizeControl';
+
+export interface MarkerDraftPreset {
+  style: MapMarkerStyle;
+  shape: MapMarkerShape;
+  diameterMm: number;
+  depthMm: number;
+}
 
 interface ControlSidebarProps {
   appMode: AppMode;
@@ -53,6 +65,10 @@ interface ControlSidebarProps {
   materialMode: PreviewMaterialMode;
   elevationPref: ElevationSourcePreference;
   tracks: GpxTrack[];
+  markers: MapMarker[];
+  selectedMarkerId: string | null;
+  placingMarker: boolean;
+  markerPreset: MarkerDraftPreset;
   stats: MeshStats | null;
   gpxError: string | null;
   canAct: boolean;
@@ -74,6 +90,13 @@ interface ControlSidebarProps {
   onLoadSampleGpx: () => void;
   onToggleTrackVisibility: (id: string) => void;
   onRemoveTrack: (id: string) => void;
+  onTogglePlacingMarker: () => void;
+  onAddMarkerAtCenter: () => void;
+  onMarkerPresetChange: (patch: Partial<MarkerDraftPreset>) => void;
+  onSelectMarker: (id: string | null) => void;
+  onUpdateMarker: (id: string, patch: Partial<MapMarker>) => void;
+  onRemoveMarker: (id: string) => void;
+  onClearMarkers: () => void;
   onOpenOrderModal: () => void;
   onDownloadStl: () => void;
 }
@@ -100,6 +123,10 @@ export function ControlSidebar({
   materialMode,
   elevationPref,
   tracks,
+  markers,
+  selectedMarkerId,
+  placingMarker,
+  markerPreset,
   stats,
   gpxError,
   canAct,
@@ -121,6 +148,13 @@ export function ControlSidebar({
   onLoadSampleGpx,
   onToggleTrackVisibility,
   onRemoveTrack,
+  onTogglePlacingMarker,
+  onAddMarkerAtCenter,
+  onMarkerPresetChange,
+  onSelectMarker,
+  onUpdateMarker,
+  onRemoveMarker,
+  onClearMarkers,
   onOpenOrderModal,
   onDownloadStl,
 }: ControlSidebarProps) {
@@ -130,10 +164,24 @@ export function ControlSidebar({
   const [openSections, setOpenSections] = useState({
     woodAndFrame: true,
     gpx: true,
+    markers: true,
     relief: true,
     label: true,
     cncShop: true,
   });
+
+  const selectedMarker = markers.find((m) => m.id === selectedMarkerId) ?? null;
+  const activeMarkerStyle = selectedMarker ? selectedMarker.style : markerPreset.style;
+  const activeMarkerShape = selectedMarker ? selectedMarker.shape : markerPreset.shape;
+  const activeMarkerDia = selectedMarker ? selectedMarker.diameterMm : markerPreset.diameterMm;
+  const activeMarkerDepth = selectedMarker ? selectedMarker.depthMm : markerPreset.depthMm;
+
+  const updateActiveMarkerOrPreset = (patch: Partial<MarkerDraftPreset>) => {
+    onMarkerPresetChange(patch);
+    if (selectedMarker) {
+      onUpdateMarker(selectedMarker.id, patch);
+    }
+  };
 
   const toggleSection = (key: keyof typeof openSections) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -863,7 +911,221 @@ export function ControlSidebar({
           )}
         </div>
 
-        {/* 3. Terrain & relief */}
+        {/* 3. Map markers */}
+        <div className="control-section">
+          <button
+            type="button"
+            className="section-header-btn"
+            onClick={() => toggleSection('markers')}
+            aria-expanded={openSections.markers}
+          >
+            <span className="section-header-left">
+              <span>Map markers</span>
+              {markers.length > 0 && <span className="section-count-badge">{markers.length}</span>}
+            </span>
+            {openSections.markers ? (
+              <ChevronDown size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.6} style={{ color: 'var(--text-muted)' }} />
+            )}
+          </button>
+
+          {openSections.markers && (
+            <div className="section-body">
+              <div className="btn-row">
+                <button
+                  type="button"
+                  id="place-marker-btn"
+                  className={`secondary-btn ${placingMarker ? 'active' : ''}`}
+                  onClick={onTogglePlacingMarker}
+                >
+                  <MapPin size={14} strokeWidth={1.7} />
+                  <span>{placingMarker ? 'Click map…' : 'Place on map'}</span>
+                </button>
+                <button
+                  type="button"
+                  id="drop-marker-center-btn"
+                  className="secondary-btn"
+                  onClick={onAddMarkerAtCenter}
+                  title="Drop a marker at the center of the selected area"
+                >
+                  <Plus size={14} strokeWidth={1.7} />
+                  <span>At center</span>
+                </button>
+              </div>
+
+              <div className="field-row">
+                <div className="field-label-row">
+                  <span className="field-label">
+                    {selectedMarker ? 'Selected marker style' : 'Marker style'}
+                  </span>
+                  <span className="field-value">{MARKER_STYLE_META[activeMarkerStyle].label}</span>
+                </div>
+                <div className="marker-style-grid" role="radiogroup" aria-label="Marker style">
+                  {(['socket', 'hole', 'emboss', 'deboss'] as MapMarkerStyle[]).map((styleId) => (
+                    <button
+                      key={styleId}
+                      type="button"
+                      id={`marker-style-${styleId}`}
+                      className={`chip-btn ${activeMarkerStyle === styleId ? 'active' : ''}`}
+                      onClick={() => {
+                        const meta = MARKER_STYLE_META[styleId];
+                        updateActiveMarkerOrPreset({
+                          style: styleId,
+                          diameterMm: meta.defaultDiaMm,
+                          depthMm: meta.defaultDepthMm,
+                        });
+                      }}
+                    >
+                      {MARKER_STYLE_META[styleId].label}
+                    </button>
+                  ))}
+                </div>
+                <p className="field-hint">{MARKER_STYLE_META[activeMarkerStyle].hint}</p>
+              </div>
+
+              {(activeMarkerStyle === 'emboss' || activeMarkerStyle === 'deboss') && (
+                <div className="field-row">
+                  <div className="field-label-row">
+                    <span className="field-label">Shape</span>
+                    <span className="field-value">{MARKER_SHAPE_META[activeMarkerShape].label}</span>
+                  </div>
+                  <div className="marker-shape-grid" role="radiogroup" aria-label="Marker shape">
+                    {(['circle', 'star', 'triangle', 'diamond', 'heart', 'cross'] as MapMarkerShape[]).map(
+                      (shapeId) => (
+                        <button
+                          key={shapeId}
+                          type="button"
+                          id={`marker-shape-${shapeId}`}
+                          className={`chip-btn ${activeMarkerShape === shapeId ? 'active' : ''}`}
+                          onClick={() => updateActiveMarkerOrPreset({ shape: shapeId })}
+                        >
+                          {MARKER_SHAPE_META[shapeId].label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="field-row">
+                <div className="field-label-row">
+                  <label htmlFor="slider-marker-dia" className="field-label">
+                    Diameter
+                  </label>
+                  <span className="field-value">{activeMarkerDia.toFixed(1)} mm</span>
+                </div>
+                <input
+                  id="slider-marker-dia"
+                  type="range"
+                  className="studio-slider"
+                  min={2.0}
+                  max={12.0}
+                  step={0.2}
+                  value={activeMarkerDia}
+                  onChange={(e) =>
+                    updateActiveMarkerOrPreset({ diameterMm: Number(e.target.value) })
+                  }
+                />
+              </div>
+
+              <div className="field-row">
+                <div className="field-label-row">
+                  <label htmlFor="slider-marker-depth" className="field-label">
+                    {activeMarkerStyle === 'emboss' ? 'Height' : 'Cut depth'}
+                  </label>
+                  <span className="field-value">{activeMarkerDepth.toFixed(1)} mm</span>
+                </div>
+                <input
+                  id="slider-marker-depth"
+                  type="range"
+                  className="studio-slider"
+                  min={0.4}
+                  max={5.0}
+                  step={0.1}
+                  value={activeMarkerDepth}
+                  onChange={(e) =>
+                    updateActiveMarkerOrPreset({ depthMm: Number(e.target.value) })
+                  }
+                />
+              </div>
+
+              {selectedMarker && (
+                <div className="field-row">
+                  <label htmlFor="input-marker-label" className="field-label">
+                    Note / label (for job sheet)
+                  </label>
+                  <input
+                    id="input-marker-label"
+                    type="text"
+                    className="text-input"
+                    maxLength={28}
+                    placeholder="e.g. Summit, Cabin, Start"
+                    value={selectedMarker.label ?? ''}
+                    onChange={(e) =>
+                      onUpdateMarker(selectedMarker.id, { label: e.target.value })
+                    }
+                  />
+                </div>
+              )}
+
+              {markers.length > 0 && (
+                <div className="marker-list">
+                  {markers.map((m, idx) => {
+                    const isSelected = m.id === selectedMarkerId;
+                    const styleMeta = MARKER_STYLE_META[m.style];
+                    const desc =
+                      m.style === 'emboss' || m.style === 'deboss'
+                        ? `${styleMeta.shortLabel} ${MARKER_SHAPE_META[m.shape].label}`
+                        : styleMeta.shortLabel;
+                    return (
+                      <div
+                        key={m.id}
+                        className={`marker-list-item ${isSelected ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="marker-list-select"
+                          onClick={() => onSelectMarker(isSelected ? null : m.id)}
+                        >
+                          <span className={`marker-dot style-${m.style}`} />
+                          <span className="marker-list-meta">
+                            <span className="marker-list-title">
+                              {m.label?.trim() || `Marker ${idx + 1}`}
+                            </span>
+                            <span className="marker-list-sub">
+                              {desc} · {m.diameterMm.toFixed(1)}×{m.depthMm.toFixed(1)} mm
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          title="Remove marker"
+                          onClick={() => onRemoveMarker(m.id)}
+                        >
+                          <Trash2 size={13} strokeWidth={1.6} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {markers.length > 1 && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ width: '100%', height: 28, fontSize: 12 }}
+                      onClick={onClearMarkers}
+                    >
+                      Clear all markers
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 4. Terrain & relief */}
         <div className="control-section">
           <button
             type="button"

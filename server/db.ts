@@ -30,6 +30,7 @@ export interface StoredOrderRecord {
   settings: Record<string, unknown>;
   tracks: unknown[];
   healStrokes?: unknown[];
+  markers?: unknown[];
   previewDataUrl?: string;
   stripeSessionId?: string;
   amountCents?: number;
@@ -60,6 +61,7 @@ db.exec(`
     settings_json TEXT NOT NULL,
     tracks_json TEXT NOT NULL DEFAULT '[]',
     heal_strokes_json TEXT,
+    markers_json TEXT,
     preview_data_url TEXT,
     stripe_session_id TEXT,
     amount_cents INTEGER,
@@ -75,9 +77,14 @@ db.exec(`
   );
 `);
 
-// Safe migration for existing SQLite databases created before heal_strokes_json existed
+// Safe migrations for existing SQLite databases
 try {
   db.exec('ALTER TABLE orders ADD COLUMN heal_strokes_json TEXT');
+} catch {
+  // Column already exists
+}
+try {
+  db.exec('ALTER TABLE orders ADD COLUMN markers_json TEXT');
 } catch {
   // Column already exists
 }
@@ -117,6 +124,7 @@ interface RawRow {
   settings_json: string;
   tracks_json: string;
   heal_strokes_json: string | null;
+  markers_json: string | null;
   preview_data_url: string | null;
   stripe_session_id: string | null;
   amount_cents: number | null;
@@ -142,6 +150,7 @@ function hydrateRow(row: RawRow): StoredOrderRecord {
     settings: JSON.parse(row.settings_json),
     tracks: JSON.parse(row.tracks_json),
     healStrokes: row.heal_strokes_json ? JSON.parse(row.heal_strokes_json) : undefined,
+    markers: row.markers_json ? JSON.parse(row.markers_json) : undefined,
     previewDataUrl: row.preview_data_url || undefined,
     stripeSessionId: row.stripe_session_id || undefined,
     amountCents: row.amount_cents ?? undefined,
@@ -155,9 +164,9 @@ export function insertOrder(record: StoredOrderRecord): StoredOrderRecord {
       id, channel, status, created_at, updated_at,
       customer_name, customer_email, customer_phone, shipping_address_json,
       engraving_text, notes, wood_species, location_label,
-      bounds_json, settings_json, tracks_json, heal_strokes_json, preview_data_url,
+      bounds_json, settings_json, tracks_json, heal_strokes_json, markers_json, preview_data_url,
       stripe_session_id, amount_cents, currency
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     record.id,
     record.channel,
@@ -177,6 +186,9 @@ export function insertOrder(record: StoredOrderRecord): StoredOrderRecord {
     JSON.stringify(record.tracks || []),
     Array.isArray(record.healStrokes) && record.healStrokes.length > 0
       ? JSON.stringify(record.healStrokes)
+      : null,
+    Array.isArray(record.markers) && record.markers.length > 0
+      ? JSON.stringify(record.markers)
       : null,
     record.previewDataUrl ?? null,
     record.stripeSessionId ?? null,
