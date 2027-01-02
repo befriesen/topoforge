@@ -75,6 +75,9 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): Record<stri
   const gpxGrooveDepthMm = clampFinite(raw.gpxGrooveDepthMm, 0.2, 2.0, 0.1);
   if (gpxGrooveDepthMm !== undefined) out.gpxGrooveDepthMm = gpxGrooveDepthMm;
 
+  const gpxGrooveLipMm = clampFinite(raw.gpxGrooveLipMm, 0.2, 2.0, 0.1);
+  if (gpxGrooveLipMm !== undefined) out.gpxGrooveLipMm = gpxGrooveLipMm;
+
   const rotationDeg = clampFinite(raw.rotationDeg, -180, 180, 1);
   if (rotationDeg !== undefined) out.rotationDeg = rotationDeg;
 

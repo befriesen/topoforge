@@ -462,6 +462,7 @@ export function processTerrain(
           grooveEnabled: Boolean(settings.gpxGrooveEnabled),
           grooveWidthMm: settings.gpxGrooveWidthMm ?? 1.0,
           grooveDepthMm: settings.gpxGrooveDepthMm ?? 0.5,
+          grooveLipMm: settings.gpxGrooveLipMm ?? 0.6,
           markers,
         })
       : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };

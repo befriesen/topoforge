@@ -31,68 +31,103 @@ interface ProfilePoint {
   crown: 0 | 1 | 2;
 }
 
-/**
- * Symmetric 15-point rounded cross-section profile across u in [-1.08, +1.08]:
- * - Outer buried skirts (u = ±1.08) seat cleanly into the solid terrain block
- * - Concave bottom fillet (u = ±1.00 -> ±0.84 -> ±0.68) flares smoothly into the wood surface
- * - Beveled trapezoid flanks (u = ±0.68 -> ±0.50)
- * - Gently rounded top crown (u = ±0.36 -> ±0.18 -> 0.00)
- */
-const RIDGE_PROFILE: ReadonlyArray<ProfilePoint> = [
-  { u: -1.08, h: 0.0, buried: true, crown: 0 },
-  { u: -1.0, h: 0.0, buried: false, crown: 0 },
-  { u: -0.84, h: 0.09, buried: false, crown: 0 },
-  { u: -0.68, h: 0.3, buried: false, crown: 0 },
-  { u: -0.5, h: 0.72, buried: false, crown: 0 },
-  { u: -0.36, h: 0.91, buried: false, crown: 1 },
-  { u: -0.18, h: 0.985, buried: false, crown: 1 },
-  { u: 0.0, h: 1.0, buried: false, crown: 1 },
-  { u: 0.18, h: 0.985, buried: false, crown: 1 },
-  { u: 0.36, h: 0.91, buried: false, crown: 1 },
-  { u: 0.5, h: 0.72, buried: false, crown: 0 },
-  { u: 0.68, h: 0.3, buried: false, crown: 0 },
-  { u: 0.84, h: 0.09, buried: false, crown: 0 },
-  { u: 1.0, h: 0.0, buried: false, crown: 0 },
-  { u: 1.08, h: 0.0, buried: true, crown: 0 },
-];
+/** Exact tangent of 30° draft angle from vertical (horizontal run per mm of vertical rise) */
+const DRAFT_TAN_30 = Math.tan(Math.PI / 6); // ~0.57735
 
 /**
- * Builds a symmetric 15-point cross-section with a recessed center channel for paint-pen fill.
- * Monotonically increasing u guarantees a strictly simple, self-intersection-free profile.
+ * Builds a symmetric 15-point rounded ridge profile with a guaranteed >= 30° draft angle
+ * from vertical on all outer flanks so the CNC cutter never rubs or undercuts.
+ */
+function buildRoundedProfile(
+  ridgeWidthMm: number,
+  ridgeHeightMm: number
+): { profile: ProfilePoint[]; hw: number } {
+  const h = Math.max(0.1, ridgeHeightMm);
+  const flankRunMm = 0.91 * h * DRAFT_TAN_30;
+  const crownMm = Math.max(0.24, ridgeWidthMm * 0.5 - flankRunMm);
+  const baseHw = Math.max(ridgeWidthMm * 0.5, crownMm + flankRunMm + 0.06);
+
+  const uCrownMid = (crownMm * 0.5) / baseHw;
+  const uCrownEdge = crownMm / baseHw;
+  const uFlankUpper = (crownMm + (0.91 - 0.55) * h * DRAFT_TAN_30) / baseHw;
+  const uFlankLower = (crownMm + (0.91 - 0.22) * h * DRAFT_TAN_30) / baseHw;
+  const uFillet = (crownMm + (0.91 - 0.06) * h * DRAFT_TAN_30) / baseHw;
+
+  return {
+    hw: baseHw,
+    profile: [
+      { u: -1.08, h: 0.0, buried: true, crown: 0 },
+      { u: -1.0, h: 0.0, buried: false, crown: 0 },
+      { u: -uFillet, h: 0.06, buried: false, crown: 0 },
+      { u: -uFlankLower, h: 0.22, buried: false, crown: 0 },
+      { u: -uFlankUpper, h: 0.55, buried: false, crown: 0 },
+      { u: -uCrownEdge, h: 0.91, buried: false, crown: 1 },
+      { u: -uCrownMid, h: 0.985, buried: false, crown: 1 },
+      { u: 0.0, h: 1.0, buried: false, crown: 1 },
+      { u: uCrownMid, h: 0.985, buried: false, crown: 1 },
+      { u: uCrownEdge, h: 0.91, buried: false, crown: 1 },
+      { u: uFlankUpper, h: 0.55, buried: false, crown: 0 },
+      { u: uFlankLower, h: 0.22, buried: false, crown: 0 },
+      { u: uFillet, h: 0.06, buried: false, crown: 0 },
+      { u: 1.0, h: 0.0, buried: false, crown: 0 },
+      { u: 1.08, h: 0.0, buried: true, crown: 0 },
+    ],
+  };
+}
+
+/**
+ * Builds a symmetric 15-point cross-section with a recessed center channel for paint-pen fill,
+ * configurable raised lip width on each side, and an exact 30° draft angle on both the inner
+ * groove walls and the outer flanks for CNC cutter clearance.
  */
 function buildGroovedProfile(
   ridgeWidthMm: number,
   ridgeHeightMm: number,
   grooveWidthMm: number,
-  grooveDepthMm: number
-): ProfilePoint[] {
-  const hw = Math.max(0.1, ridgeWidthMm * 0.5);
-  const grooveTopU = Math.min(0.56, Math.max(0.12, (grooveWidthMm * 0.5) / hw));
-  const grooveBotU = grooveTopU * 0.74;
-  const rimOuterU = Math.min(0.72, grooveTopU + 0.12);
-  const flankMidU = rimOuterU + (1.0 - rimOuterU) * 0.36;
-  const filletU = rimOuterU + (1.0 - rimOuterU) * 0.68;
+  grooveDepthMm: number,
+  lipWidthMm: number
+): { profile: ProfilePoint[]; hw: number } {
+  const h = Math.max(0.1, ridgeHeightMm);
+  const clampedDepth = Math.min(Math.max(0.1, grooveDepthMm), h * 0.85);
+  const grooveFloorH = Math.max(0.12, 1.0 - clampedDepth / h);
 
-  const clampedDepth = Math.min(Math.max(0.1, grooveDepthMm), ridgeHeightMm * 0.82);
-  const grooveFloorH = Math.max(0.15, 1.0 - clampedDepth / Math.max(0.1, ridgeHeightMm));
+  const grooveTopMm = Math.max(0.2, grooveWidthMm * 0.5);
+  // 30° draft angle inward on the paint-pen channel walls
+  const grooveBotMm = Math.max(0.04, grooveTopMm - clampedDepth * DRAFT_TAN_30);
+  const lipMm = Math.max(0.2, lipWidthMm);
+  const rimOuterMm = grooveTopMm + lipMm;
 
-  return [
-    { u: -1.08, h: 0.0, buried: true, crown: 0 },
-    { u: -1.0, h: 0.0, buried: false, crown: 0 },
-    { u: -filletU, h: 0.1, buried: false, crown: 0 },
-    { u: -flankMidU, h: 0.42, buried: false, crown: 0 },
-    { u: -rimOuterU, h: 0.92, buried: false, crown: 1 },
-    { u: -grooveTopU, h: 1.0, buried: false, crown: 1 },
-    { u: -grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
-    { u: 0.0, h: grooveFloorH, buried: false, crown: 2 },
-    { u: grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
-    { u: grooveTopU, h: 1.0, buried: false, crown: 1 },
-    { u: rimOuterU, h: 0.92, buried: false, crown: 1 },
-    { u: flankMidU, h: 0.42, buried: false, crown: 0 },
-    { u: filletU, h: 0.1, buried: false, crown: 0 },
-    { u: 1.0, h: 0.0, buried: false, crown: 0 },
-    { u: 1.08, h: 0.0, buried: true, crown: 0 },
-  ];
+  // 30° draft angle outward on the outer ridge flanks
+  const flankRunMm = h * DRAFT_TAN_30;
+  const baseHw = Math.max(ridgeWidthMm * 0.5, rimOuterMm + flankRunMm);
+  const actualFlankRun = Math.max(flankRunMm, baseHw - rimOuterMm);
+
+  const grooveBotU = grooveBotMm / baseHw;
+  const grooveTopU = grooveTopMm / baseHw;
+  const rimOuterU = rimOuterMm / baseHw;
+  const flankMidU = (rimOuterMm + actualFlankRun * 0.48) / baseHw;
+  const filletU = (rimOuterMm + actualFlankRun * 0.84) / baseHw;
+
+  return {
+    hw: baseHw,
+    profile: [
+      { u: -1.08, h: 0.0, buried: true, crown: 0 },
+      { u: -1.0, h: 0.0, buried: false, crown: 0 },
+      { u: -filletU, h: 0.16, buried: false, crown: 0 },
+      { u: -flankMidU, h: 0.52, buried: false, crown: 0 },
+      { u: -rimOuterU, h: 1.0, buried: false, crown: 1 },
+      { u: -grooveTopU, h: 1.0, buried: false, crown: 1 },
+      { u: -grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
+      { u: 0.0, h: grooveFloorH, buried: false, crown: 2 },
+      { u: grooveBotU, h: grooveFloorH, buried: false, crown: 2 },
+      { u: grooveTopU, h: 1.0, buried: false, crown: 1 },
+      { u: rimOuterU, h: 1.0, buried: false, crown: 1 },
+      { u: flankMidU, h: 0.52, buried: false, crown: 0 },
+      { u: filletU, h: 0.16, buried: false, crown: 0 },
+      { u: 1.0, h: 0.0, buried: false, crown: 0 },
+      { u: 1.08, h: 0.0, buried: true, crown: 0 },
+    ],
+  };
 }
 
 /**
@@ -679,6 +714,7 @@ export function buildGpxRibbonMeshes(params: {
   grooveEnabled?: boolean;
   grooveWidthMm?: number;
   grooveDepthMm?: number;
+  grooveLipMm?: number;
   markers?: MapMarker[];
 }): RibbonBuildResult {
   const {
@@ -703,6 +739,7 @@ export function buildGpxRibbonMeshes(params: {
     grooveEnabled = false,
     grooveWidthMm = 1.0,
     grooveDepthMm = 0.5,
+    grooveLipMm = 0.6,
     markers = [],
   } = params;
 
@@ -721,23 +758,24 @@ export function buildGpxRibbonMeshes(params: {
     return { segments, gpxCoverageCount, totalVertices, totalTriangles };
   }
 
-  const activeProfile = grooveEnabled
-    ? buildGroovedProfile(ridgeWidthMm, ridgeHeightMm, grooveWidthMm, grooveDepthMm)
-    : RIDGE_PROFILE;
+  const builtProfile = grooveEnabled
+    ? buildGroovedProfile(ridgeWidthMm, ridgeHeightMm, grooveWidthMm, grooveDepthMm, grooveLipMm)
+    : buildRoundedProfile(ridgeWidthMm, ridgeHeightMm);
+  const activeProfile = builtProfile.profile;
+  const hw = builtProfile.hw;
   const profileCount = activeProfile.length;
   const capSinSteps = buildCapSinSteps(activeProfile, Boolean(grooveEnabled));
   const capRingCount = capSinSteps.length;
-  const capTris = triangulateProfileCap(activeProfile, ridgeWidthMm, ridgeHeightMm);
+  const capTris = triangulateProfileCap(activeProfile, hw * 2, ridgeHeightMm);
   const capTrisPerEnd = capTris.length / 3;
 
   const innerW = Math.max(10, innerMaxX - innerMinX);
   const innerD = Math.max(10, innerMaxY - innerMinY);
 
-  const hw = ridgeWidthMm * 0.5;
-  const stepMm = Math.min(0.45, Math.max(0.24, ridgeWidthMm * 0.22));
+  const stepMm = Math.min(0.45, Math.max(0.24, hw * 0.44));
   const zSmoothPasses = smoothing <= 0 ? 0 : Math.min(6, Math.max(1, Math.round(smoothing * 0.55)));
 
-  // Project placed markers into physical XY exclusion circles so the GPX trail interrupts cleanly around them
+  // Project placed markers into physical XY exclusion circles (markerRadius + ridgeHalfWidth + 0 mm)
   const markerExclusions: ExclusionCircle[] = [];
   for (const m of markers) {
     const { u, v } = projectGeoToLocalUV(m.lat, m.lon, bounds, rotationDeg);
@@ -745,8 +783,7 @@ export function buildGpxRibbonMeshes(params: {
     markerExclusions.push({
       cx: innerMinX + u * innerW,
       cy: innerMinY + v * innerD,
-      // Leave room for the marker's radius + the GPX rounded endcap (hw) + 0.35mm clean clearance
-      r: Math.max(0.75, m.diameterMm * 0.5) + hw + 0.35,
+      r: Math.max(0.75, m.diameterMm * 0.5) + hw,
     });
   }
 

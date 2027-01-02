@@ -875,6 +875,44 @@ export function ControlSidebar({
                       }
                     />
                   </div>
+
+                  <div className="field-row">
+                    <div className="field-label-row">
+                      <label htmlFor="slider-gpx-groove-lip" className="field-label">
+                        Lip width
+                      </label>
+                      <span className="field-value-group">
+                        <span className="field-value">
+                          {(settings.gpxGrooveLipMm ?? 0.6).toFixed(1)} mm
+                        </span>
+                        {renderSaveBtn(
+                          'gpxGrooveLipMm',
+                          'groove lip width',
+                          Math.abs(
+                            (settings.gpxGrooveLipMm ?? 0.6) - effective.settings.gpxGrooveLipMm
+                          ) < 0.01,
+                          savedDefaults.gpxGrooveLipMm !== undefined,
+                          {
+                            gpxGrooveLipMm: Number(
+                              (settings.gpxGrooveLipMm ?? 0.6).toFixed(1)
+                            ),
+                          }
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      id="slider-gpx-groove-lip"
+                      type="range"
+                      className="studio-slider"
+                      min={0.2}
+                      max={2.0}
+                      step={0.1}
+                      value={settings.gpxGrooveLipMm ?? 0.6}
+                      onChange={(e) =>
+                        onSettingsChange({ gpxGrooveLipMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
                 </div>
               )}
 

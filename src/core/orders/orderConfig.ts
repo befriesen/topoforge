@@ -101,7 +101,7 @@ export function downloadJobSheet(order: CustomerOrder, scaleDenominator?: number
       : [
           `  Carve Style:   ${
             order.settings.gpxGrooveEnabled
-              ? `Raised Ridge with Paint-Pen Groove (${(order.settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)} mm wide x ${(order.settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)} mm deep)`
+              ? `Raised Ridge with Paint-Pen Groove (${(order.settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)} mm wide x ${(order.settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)} mm deep, ${(order.settings.gpxGrooveLipMm ?? 0.6).toFixed(1)} mm lip)`
               : 'Raised Ridge (Rounded)'
           }`,
           `  Width / Height:${order.settings.gpxWidthMm.toFixed(1)} mm wide x ${order.settings.gpxDepthMm.toFixed(1)} mm high`,
@@ -171,6 +171,7 @@ export interface SharedDesignDraft {
   gg?: boolean; // gpxGrooveEnabled
   ggw?: number; // gpxGrooveWidthMm
   ggd?: number; // gpxGrooveDepthMm
+  ggl?: number; // gpxGrooveLipMm
   rot?: number;
   sw?: number; // stock width mm
   sd?: number; // stock depth mm
@@ -209,6 +210,7 @@ export function encodeDesignUrl(
           gg: true,
           ggw: Number((settings.gpxGrooveWidthMm ?? 1.0).toFixed(1)),
           ggd: Number((settings.gpxGrooveDepthMm ?? 0.5).toFixed(1)),
+          ggl: Number((settings.gpxGrooveLipMm ?? 0.6).toFixed(1)),
         }
       : {}),
     ...(settings.rotationDeg ? { rot: Math.round(settings.rotationDeg) } : {}),

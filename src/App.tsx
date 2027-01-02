@@ -300,6 +300,7 @@ export function App() {
           'gpxGrooveEnabled',
           'gpxGrooveWidthMm',
           'gpxGrooveDepthMm',
+          'gpxGrooveLipMm',
           'labelEnabled',
           'labelText',
           'labelFont',
@@ -443,6 +444,7 @@ export function App() {
         if (shared.gg !== undefined) dirty.add('gpxGrooveEnabled');
         if (shared.ggw !== undefined) dirty.add('gpxGrooveWidthMm');
         if (shared.ggd !== undefined) dirty.add('gpxGrooveDepthMm');
+        if (shared.ggl !== undefined) dirty.add('gpxGrooveLipMm');
         if (shared.rot !== undefined) dirty.add('rotationDeg');
         if (shared.sw !== undefined) dirty.add('outputSizeMm');
         if (shared.sd !== undefined) dirty.add('outputDepthMm');
@@ -471,6 +473,7 @@ export function App() {
           ...(shared.gg !== undefined ? { gpxGrooveEnabled: shared.gg } : {}),
           ...(shared.ggw !== undefined ? { gpxGrooveWidthMm: shared.ggw } : {}),
           ...(shared.ggd !== undefined ? { gpxGrooveDepthMm: shared.ggd } : {}),
+          ...(shared.ggl !== undefined ? { gpxGrooveLipMm: shared.ggl } : {}),
           ...(shared.rot !== undefined ? { rotationDeg: shared.rot } : {}),
           ...(shared.sw !== undefined
             ? { outputSizeMm: shared.sw, outputDepthMm: shared.sd ?? shared.sw }
@@ -1281,6 +1284,7 @@ export function App() {
       gpxGrooveEnabled: order.settings.gpxGrooveEnabled ?? false,
       gpxGrooveWidthMm: order.settings.gpxGrooveWidthMm ?? 1.0,
       gpxGrooveDepthMm: order.settings.gpxGrooveDepthMm ?? 0.5,
+      gpxGrooveLipMm: order.settings.gpxGrooveLipMm ?? 0.6,
     });
     setTracks(order.tracks);
     setHealStrokes(order.healStrokes ?? []);

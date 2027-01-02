@@ -485,13 +485,19 @@ export function buildEmbossedMarkerMeshes(params: MarkerApplyParams): MarkerShel
     }
 
     const topZ = Math.min(maxAllowedZ, Math.max(centerZ + heightMm, maxGroundZ + Math.min(0.6, heightMm * 0.45)));
-    const bevelZ = Math.max(minGroundZ, topZ - Math.min(0.35, heightMm * 0.25));
-    const bottomZ = Math.max(0.3, minGroundZ - 1.4);
+    const midZ = Math.min(topZ - 0.1, minGroundZ);
+    const bottomZ = Math.max(0.3, midZ - 1.2);
 
-    // 3 rings of M vertices:
-    // Ring 0: buried skirt (scale 1.04, z = bottomZ)
-    // Ring 1: outer vertical wall top (scale 1.00, z = bevelZ)
-    // Ring 2: chamfered top face (scale 0.86, z = topZ)
+    // 30° draft angle from vertical on all extruded marker walls (dx = dz * tan(30°))
+    const draftTan30 = Math.tan(Math.PI / 6);
+    const topScale = 1.0;
+    const midScale = 1.0 + (Math.max(0, topZ - midZ) * draftTan30) / radiusMm;
+    const botScale = 1.0 + (Math.max(0, topZ - bottomZ) * draftTan30) / radiusMm;
+
+    // 3 rings of M vertices expanding outward at 30° from topZ down into the terrain:
+    // Ring 0: buried skirt (z = bottomZ)
+    // Ring 1: terrain base (z = midZ)
+    // Ring 2: crisp top face (z = topZ, exact diameterMm)
     const vertCount = M * 3;
     const capTriCount = capTris.length / 3;
     const triCount = M * 4 + capTriCount * 2;
@@ -501,8 +507,8 @@ export function buildEmbossedMarkerMeshes(params: MarkerApplyParams): MarkerShel
     const elevNorms = new Float32Array(vertCount);
     const isTop = new Uint8Array(vertCount);
 
-    const ringScales = [1.04, 1.0, 0.86];
-    const ringZs = [bottomZ, bevelZ, topZ];
+    const ringScales = [botScale, midScale, topScale];
+    const ringZs = [bottomZ, midZ, topZ];
 
     for (let r = 0; r < 3; r++) {
       const sc = ringScales[r];

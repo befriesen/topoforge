@@ -482,6 +482,28 @@ export function GuidedSidebar({
                         }
                       />
                     </div>
+                    <div className="field-row">
+                      <div className="field-label-row">
+                        <label htmlFor="guided-gpx-groove-lip" className="field-label">
+                          Lip width
+                        </label>
+                        <span className="field-value">
+                          {(settings.gpxGrooveLipMm ?? 0.6).toFixed(1)} mm
+                        </span>
+                      </div>
+                      <input
+                        id="guided-gpx-groove-lip"
+                        type="range"
+                        className="studio-slider"
+                        min={0.2}
+                        max={2.0}
+                        step={0.1}
+                        value={settings.gpxGrooveLipMm ?? 0.6}
+                        onChange={(e) =>
+                          onSettingsChange({ gpxGrooveLipMm: Number(e.target.value) })
+                        }
+                      />
+                    </div>
                   </div>
                 )}
 

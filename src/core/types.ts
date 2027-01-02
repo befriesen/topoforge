@@ -143,6 +143,8 @@ export interface ModelSettings {
   gpxGrooveWidthMm: number;
   /** Depth of the center paint-pen groove in millimeters (default 0.5 mm) */
   gpxGrooveDepthMm: number;
+  /** Width of each raised rim lip flanking the paint-pen groove in millimeters (default 0.6 mm) */
+  gpxGrooveLipMm: number;
   /** Enable flat raised or lowered label plaque along bottom (south) edge */
   labelEnabled: boolean;
   /** Engraved label text on the bottom plaque */

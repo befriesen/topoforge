@@ -36,6 +36,7 @@ export const FACTORY_MODEL_SETTINGS: ModelSettings = {
   gpxGrooveEnabled: false,
   gpxGrooveWidthMm: 1.0,
   gpxGrooveDepthMm: 0.5,
+  gpxGrooveLipMm: 0.6,
   labelEnabled: false,
   labelText: '',
   labelFont: 'sans',
@@ -72,6 +73,7 @@ export interface SavedFeatureDefaults {
   gpxGrooveEnabled?: boolean;
   gpxGrooveWidthMm?: number;
   gpxGrooveDepthMm?: number;
+  gpxGrooveLipMm?: number;
   rotationDeg?: number;
   elevationPref?: ElevationSourcePreference;
   verticalExaggeration?: number;
@@ -202,6 +204,9 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): SavedFeatur
   const gpxGrooveDepthMm = clampFinite(raw.gpxGrooveDepthMm, 0.2, 2.0, 0.1);
   if (gpxGrooveDepthMm !== undefined) out.gpxGrooveDepthMm = gpxGrooveDepthMm;
 
+  const gpxGrooveLipMm = clampFinite(raw.gpxGrooveLipMm, 0.2, 2.0, 0.1);
+  if (gpxGrooveLipMm !== undefined) out.gpxGrooveLipMm = gpxGrooveLipMm;
+
   const rotationDeg = clampFinite(raw.rotationDeg, -180, 180, 1);
   if (rotationDeg !== undefined) out.rotationDeg = rotationDeg;
 
@@ -307,6 +312,7 @@ export function getEffectiveDefaults(saved: SavedFeatureDefaults): {
     ...(saved.gpxGrooveEnabled !== undefined ? { gpxGrooveEnabled: saved.gpxGrooveEnabled } : {}),
     ...(saved.gpxGrooveWidthMm !== undefined ? { gpxGrooveWidthMm: saved.gpxGrooveWidthMm } : {}),
     ...(saved.gpxGrooveDepthMm !== undefined ? { gpxGrooveDepthMm: saved.gpxGrooveDepthMm } : {}),
+    ...(saved.gpxGrooveLipMm !== undefined ? { gpxGrooveLipMm: saved.gpxGrooveLipMm } : {}),
     ...(saved.labelEnabled !== undefined ? { labelEnabled: saved.labelEnabled } : {}),
     ...(saved.labelText !== undefined ? { labelText: saved.labelText } : {}),
     ...(saved.labelFont !== undefined ? { labelFont: saved.labelFont } : {}),
