@@ -3,7 +3,9 @@ import { Box, CheckCircle2, Map as MapIcon, SlidersHorizontal, X } from 'lucide-
 import { ControlSidebar, type MarkerDraftPreset } from './components/ControlSidebar';
 import { DetailedModelView } from './components/DetailedModelView';
 import { ExamplePhotoModal } from './components/ExamplePhotoModal';
+import { GuidedSidebar } from './components/GuidedSidebar';
 import { HeaderBar } from './components/HeaderBar';
+import { LandingPage } from './components/LandingPage';
 import { MapPane } from './components/MapPane';
 import { OrderModal } from './components/OrderModal';
 import { OrdersDrawer } from './components/OrdersDrawer';
@@ -145,6 +147,20 @@ export function App() {
   const [basemap, setBasemap] = useState<BasemapId>(initialBundle.eff.basemap);
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [mobileStep, setMobileStep] = useState<MobileStep>('map');
+
+  // Landing page & 5-step guided creation mode (shown on shop, design, and static customer builds; never in admin)
+  const [showLanding, setShowLanding] = useState<boolean>(() => {
+    if (IS_ADMIN_SITE) return false;
+    const h = window.location.hash;
+    if (h === '#shop' || h.startsWith('#design=')) return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('order') && (params.get('paid') === '1' || params.get('canceled') === '1')) {
+      return false;
+    }
+    return true;
+  });
+  const [guidedMode, setGuidedMode] = useState<boolean>(false);
+  const [guidedStep, setGuidedStep] = useState<number>(0);
 
   const [tracks, setTracks] = useState<GpxTrack[]>([]);
   const [pendingGpxTracks, setPendingGpxTracks] = useState<GpxTrack[] | null>(null);
@@ -403,6 +419,7 @@ export function App() {
     const applyHash = () => {
       const h = window.location.hash;
       if (IS_STATIC_SITE && h === '#shop') {
+        setShowLanding(false);
         setStaticShopRequested(true);
         return;
       }
@@ -411,6 +428,7 @@ export function App() {
       }
       const shared = decodeDesignFromHash(h);
       if (shared) {
+        setShowLanding(false);
         autoApplyExagRef.current = false;
         const dirty = userDirtyKeysRef.current;
         dirty.add('bounds');
@@ -500,8 +518,10 @@ export function App() {
     previewQuality === 'fast' ? 'terrarium' : elevationPref;
 
   const committedBoundsKey = boundsKey(committedBounds);
+  const landingActive = showLanding && appMode === 'customer' && !IS_ADMIN_SITE && !staticShopRequested;
 
   useEffect(() => {
+    if (landingActive) return;
     const controller = new AbortController();
     setFetchingDem(true);
     setDemError(null);
@@ -541,7 +561,7 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [committedBounds, activeSampleRes, effectiveElevationPref, previewQuality]);
+  }, [committedBounds, activeSampleRes, effectiveElevationPref, previewQuality, landingActive]);
 
   // Instant in-memory rotation resampling (< 4ms) so terrain & GPX rotate together in real time.
   // Returns null while paddedGrid is stale for a newly selected/loaded region so we never
@@ -1381,11 +1401,37 @@ export function App() {
     (IS_ADMIN_SITE && !adminChecking && !adminAuthenticated) ||
     (IS_STATIC_SITE && staticShopRequested && !adminAuthenticated);
 
+  if (landingActive) {
+    return (
+      <>
+        <LandingPage
+          storeConfig={storeConfig}
+          onStartGuided={() => {
+            setGuidedMode(true);
+            setGuidedStep(0);
+            setMobileStep('customize');
+            setShowLanding(false);
+          }}
+          onStartStudio={() => {
+            setGuidedMode(false);
+            setShowLanding(false);
+          }}
+        />
+        <div className="app-version-badge" aria-label={`Version ${__APP_VERSION__}`}>
+          v{__APP_VERSION__}
+        </div>
+      </>
+    );
+  }
+
+  const isGuidedActive = appMode === 'customer' && guidedMode;
+
   return (
     <div className={`app-shell mobile-step-${mobileStep}${appMode === 'shop' ? ' admin-mode' : ''}`}>
       <HeaderBar
         appMode={appMode}
         viewMode={viewMode}
+        guidedMode={isGuidedActive}
         stats={solidModel?.stats ?? null}
         storeConfig={storeConfig}
         lockSquare={settings.lockSquare}
@@ -1393,6 +1439,14 @@ export function App() {
         canAct={Boolean(solidModel && !isLoading)}
         orderCount={orders.length}
         onViewModeChange={setViewMode}
+        onToggleGuidedMode={() => {
+          setPlacingMarker(false);
+          setGuidedMode((v) => !v);
+        }}
+        onOpenLanding={() => {
+          setPlacingMarker(false);
+          setShowLanding(true);
+        }}
         onSelectLocation={handleSelectLocation}
         onOpenExamplePhoto={() => setExampleModalOpen(true)}
         onCopyShareLink={handleCopyShareLink}
@@ -1405,7 +1459,7 @@ export function App() {
         onExitShop={() => void handleExitShop()}
       />
 
-      {IS_ETSY_SITE && showEtsyGuide && (
+      {IS_ETSY_SITE && showEtsyGuide && !isGuidedActive && (
         <div className="return-banner" style={{ background: '#f7f5ef', color: 'var(--text-secondary)' }}>
           <span>
             <strong>How it works:</strong> 1. Frame your peak or upload a GPX route → 2. Click{' '}
@@ -1475,49 +1529,95 @@ export function App() {
       </nav>
 
       <main className="workspace-body">
-        <ControlSidebar
-          appMode={appMode}
-          bounds={liveBounds}
-          settings={settings}
-          woodSpecies={woodSpecies}
-          materialMode={materialMode}
-          elevationPref={elevationPref}
-          tracks={tracks}
-          markers={markers}
-          selectedMarkerId={selectedMarkerId}
-          placingMarker={placingMarker}
-          markerPreset={markerPreset}
-          stats={solidModel?.stats ?? null}
-          gpxError={gpxError}
-          canAct={Boolean(solidModel && !isLoading)}
-          activeOrderId={activeOrderId}
-          savedDefaults={savedDefaults}
-          savingDefaultKey={savingDefaultKey}
-          recentlySavedKey={recentlySavedKey}
-          defaultsError={defaultsError}
-          onSaveDefault={(key, patch) => void handleSaveDefault(key, patch)}
-          onResetDefaults={() => void handleResetDefaults()}
-          onStockSizeChange={handleStockSizeChange}
-          onSettingsChange={handleSettingsChange}
-          onWoodSpeciesChange={handleWoodSpeciesChange}
-          onMaterialModeChange={handleMaterialModeChange}
-          onElevationPrefChange={handleElevationPrefChange}
-          onToggleLockSquare={handleToggleLockSquare}
-          onAutoFrameGpx={handleAutoFrameGpx}
-          onUploadGpxFiles={handleUploadGpxFiles}
-          onLoadSampleGpx={handleLoadSampleGpx}
-          onToggleTrackVisibility={handleToggleTrackVisibility}
-          onRemoveTrack={handleRemoveTrack}
-          onTogglePlacingMarker={() => setPlacingMarker((v) => !v)}
-          onAddMarkerAtCenter={handleAddMarkerAtCenter}
-          onMarkerPresetChange={(patch) => setMarkerPreset((prev) => ({ ...prev, ...patch }))}
-          onSelectMarker={setSelectedMarkerId}
-          onUpdateMarker={handleUpdateMarker}
-          onRemoveMarker={handleRemoveMarker}
-          onClearMarkers={handleClearMarkers}
-          onOpenOrderModal={handleOpenDetailedView}
-          onDownloadStl={() => void handleDownloadStl()}
-        />
+        {isGuidedActive ? (
+          <GuidedSidebar
+            stepIndex={guidedStep}
+            locationLabel={locationLabel}
+            bounds={liveBounds}
+            settings={settings}
+            woodSpecies={woodSpecies}
+            materialMode={materialMode}
+            tracks={tracks}
+            markers={markers}
+            selectedMarkerId={selectedMarkerId}
+            placingMarker={placingMarker}
+            markerPreset={markerPreset}
+            stats={solidModel?.stats ?? null}
+            gpxError={gpxError}
+            canAct={Boolean(solidModel && !isLoading)}
+            savedDefaults={savedDefaults}
+            onStepChange={(nextIdx) => {
+              setPlacingMarker(false);
+              setGuidedStep(nextIdx);
+            }}
+            onSwitchToStudio={() => {
+              setPlacingMarker(false);
+              setGuidedMode(false);
+            }}
+            onSelectLocation={handleSelectLocation}
+            onStockSizeChange={handleStockSizeChange}
+            onSettingsChange={handleSettingsChange}
+            onWoodSpeciesChange={handleWoodSpeciesChange}
+            onMaterialModeChange={handleMaterialModeChange}
+            onAutoFrameGpx={handleAutoFrameGpx}
+            onUploadGpxFiles={handleUploadGpxFiles}
+            onLoadSampleGpx={handleLoadSampleGpx}
+            onToggleTrackVisibility={handleToggleTrackVisibility}
+            onRemoveTrack={handleRemoveTrack}
+            onTogglePlacingMarker={() => setPlacingMarker((v) => !v)}
+            onAddMarkerAtCenter={handleAddMarkerAtCenter}
+            onMarkerPresetChange={(patch) => setMarkerPreset((prev) => ({ ...prev, ...patch }))}
+            onSelectMarker={setSelectedMarkerId}
+            onUpdateMarker={handleUpdateMarker}
+            onRemoveMarker={handleRemoveMarker}
+            onClearMarkers={handleClearMarkers}
+            onGenerateDetailed={handleOpenDetailedView}
+          />
+        ) : (
+          <ControlSidebar
+            appMode={appMode}
+            bounds={liveBounds}
+            settings={settings}
+            woodSpecies={woodSpecies}
+            materialMode={materialMode}
+            elevationPref={elevationPref}
+            tracks={tracks}
+            markers={markers}
+            selectedMarkerId={selectedMarkerId}
+            placingMarker={placingMarker}
+            markerPreset={markerPreset}
+            stats={solidModel?.stats ?? null}
+            gpxError={gpxError}
+            canAct={Boolean(solidModel && !isLoading)}
+            activeOrderId={activeOrderId}
+            savedDefaults={savedDefaults}
+            savingDefaultKey={savingDefaultKey}
+            recentlySavedKey={recentlySavedKey}
+            defaultsError={defaultsError}
+            onSaveDefault={(key, patch) => void handleSaveDefault(key, patch)}
+            onResetDefaults={() => void handleResetDefaults()}
+            onStockSizeChange={handleStockSizeChange}
+            onSettingsChange={handleSettingsChange}
+            onWoodSpeciesChange={handleWoodSpeciesChange}
+            onMaterialModeChange={handleMaterialModeChange}
+            onElevationPrefChange={handleElevationPrefChange}
+            onToggleLockSquare={handleToggleLockSquare}
+            onAutoFrameGpx={handleAutoFrameGpx}
+            onUploadGpxFiles={handleUploadGpxFiles}
+            onLoadSampleGpx={handleLoadSampleGpx}
+            onToggleTrackVisibility={handleToggleTrackVisibility}
+            onRemoveTrack={handleRemoveTrack}
+            onTogglePlacingMarker={() => setPlacingMarker((v) => !v)}
+            onAddMarkerAtCenter={handleAddMarkerAtCenter}
+            onMarkerPresetChange={(patch) => setMarkerPreset((prev) => ({ ...prev, ...patch }))}
+            onSelectMarker={setSelectedMarkerId}
+            onUpdateMarker={handleUpdateMarker}
+            onRemoveMarker={handleRemoveMarker}
+            onClearMarkers={handleClearMarkers}
+            onOpenOrderModal={handleOpenDetailedView}
+            onDownloadStl={() => void handleDownloadStl()}
+          />
+        )}
 
         <div className="viewport-stage">
           <MapPane

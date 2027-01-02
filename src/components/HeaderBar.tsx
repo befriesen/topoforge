@@ -13,6 +13,8 @@ import {
   Mountain,
   Package,
   Search,
+  SlidersHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { createBoundsFromCenter, FAMOUS_PLACES, fitBoundsToAspect } from '../core/geo';
@@ -30,6 +32,7 @@ interface NominatimResult {
 interface HeaderBarProps {
   appMode: AppMode;
   viewMode: ViewMode;
+  guidedMode?: boolean;
   stats: MeshStats | null;
   storeConfig: StoreConfig | null;
   lockSquare: boolean;
@@ -37,6 +40,8 @@ interface HeaderBarProps {
   canAct: boolean;
   orderCount: number;
   onViewModeChange: (mode: ViewMode) => void;
+  onToggleGuidedMode?: () => void;
+  onOpenLanding?: () => void;
   onSelectLocation: (bounds: GeoBounds, label: string) => void;
   onOpenExamplePhoto: () => void;
   onCopyShareLink: () => void;
@@ -49,12 +54,15 @@ interface HeaderBarProps {
 export function HeaderBar({
   appMode,
   viewMode,
+  guidedMode = false,
   stats,
   lockSquare,
   stockAspect,
   canAct,
   orderCount,
   onViewModeChange,
+  onToggleGuidedMode,
+  onOpenLanding,
   onSelectLocation,
   onOpenExamplePhoto,
   onCopyShareLink,
@@ -174,18 +182,35 @@ export function HeaderBar({
 
   return (
     <header className="header-bar">
-      <div className="brand-group">
-        <div className="brand-mark" aria-hidden="true">
-          <Mountain size={18} strokeWidth={2.2} />
+      {appMode === 'customer' && onOpenLanding ? (
+        <button
+          type="button"
+          className="brand-group brand-group-btn"
+          onClick={onOpenLanding}
+          title="Back to overview"
+        >
+          <div className="brand-mark" aria-hidden="true">
+            <Mountain size={18} strokeWidth={2.2} />
+          </div>
+          <div style={{ textAlign: 'left' }}>
+            <h1 className="brand-title">{BRAND_NAME}</h1>
+            <span className="brand-subtitle">Carved wood terrain maps</span>
+          </div>
+        </button>
+      ) : (
+        <div className="brand-group">
+          <div className="brand-mark" aria-hidden="true">
+            <Mountain size={18} strokeWidth={2.2} />
+          </div>
+          <div>
+            <h1 className="brand-title">
+              {BRAND_NAME}
+              {appMode === 'shop' && <span className="shop-mode-pill">Shop</span>}
+            </h1>
+            <span className="brand-subtitle">Carved wood terrain maps</span>
+          </div>
         </div>
-        <div>
-          <h1 className="brand-title">
-            {BRAND_NAME}
-            {appMode === 'shop' && <span className="shop-mode-pill">Shop</span>}
-          </h1>
-          <span className="brand-subtitle">Carved wood terrain maps</span>
-        </div>
-      </div>
+      )}
 
       <div className="search-container" ref={wrapRef}>
         <div className="search-input-wrap">
@@ -276,6 +301,29 @@ export function HeaderBar({
       <div className="header-actions">
         {appMode === 'customer' && (
           <>
+            {onToggleGuidedMode && (
+              <button
+                type="button"
+                id="header-toggle-guided-btn"
+                className={`secondary-btn ${guidedMode ? 'active' : ''}`}
+                style={{ height: 34, padding: '0 10px' }}
+                onClick={onToggleGuidedMode}
+                title={guidedMode ? 'Switch to full studio controls' : 'Switch to step-by-step guided mode'}
+              >
+                {guidedMode ? (
+                  <>
+                    <SlidersHorizontal size={14} strokeWidth={1.6} />
+                    <span>Studio</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} strokeWidth={1.6} />
+                    <span>Guided</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               id="example-photo-btn"
