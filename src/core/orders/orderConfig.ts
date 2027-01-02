@@ -182,7 +182,7 @@ export function encodeDesignUrl(
     ],
     w: woodSpecies,
     f: settings.shadowboxFrame,
-    e: Number(settings.verticalExaggeration.toFixed(2)),
+    e: Number(settings.verticalExaggeration.toFixed(3)),
     gs: settings.gpxStyle,
     gw: Number(settings.gpxWidthMm.toFixed(1)),
     gd: Number(settings.gpxDepthMm.toFixed(1)),

@@ -209,7 +209,7 @@ export function sanitizeDefaultsPatch(raw: Record<string, unknown>): SavedFeatur
     out.elevationPref = raw.elevationPref as ElevationSourcePreference;
   }
 
-  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.1, 10000, 0.01);
+  const verticalExaggeration = clampFinite(raw.verticalExaggeration, 0.05, 10000, 0.001);
   if (verticalExaggeration !== undefined) out.verticalExaggeration = verticalExaggeration;
 
   if (typeof raw.flattenWater === 'boolean') out.flattenWater = raw.flattenWater;

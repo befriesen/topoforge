@@ -28,6 +28,7 @@ import {
 import {
   clearStaticDefaults,
   computePrintDimsMm,
+  FACTORY_MODEL_SETTINGS,
   getEffectiveDefaults,
   getStockDimsMm,
   loadStaticDefaults,
@@ -82,6 +83,10 @@ const FAST_PREVIEW_SAMPLES = 120;
 const FULL_PREVIEW_SAMPLES = 350;
 
 type MobileStep = 'map' | 'customize' | 'preview';
+
+function boundsKey(b: GeoBounds): string {
+  return `${b.north.toFixed(6)},${b.south.toFixed(6)},${b.east.toFixed(6)},${b.west.toFixed(6)}`;
+}
 
 export function App() {
   // Initial defaults: static builds read synchronously from localStorage; hosted builds start
@@ -147,10 +152,16 @@ export function App() {
   const [paddedGrid, setPaddedGrid] = useState<{
     grid: ElevationGrid;
     forBounds: GeoBounds;
+    forBoundsKey: string;
     sampleRes: number;
   } | null>(null);
   const [healStrokes, setHealStrokes] = useState<DemHealStroke[]>([]);
   const [solidModel, setSolidModel] = useState<SolidTerrainModel | null>(null);
+  const [solidModelMeta, setSolidModelMeta] = useState<{
+    boundsKey: string;
+    orderId: string | null;
+    quality: PreviewQuality;
+  } | null>(null);
   const [fetchingDem, setFetchingDem] = useState(false);
   const [buildingMesh, setBuildingMesh] = useState(false);
   const [exportingStl, setExportingStl] = useState(false);
@@ -477,6 +488,8 @@ export function App() {
   const effectiveElevationPref: ElevationSourcePreference =
     previewQuality === 'fast' ? 'terrarium' : elevationPref;
 
+  const committedBoundsKey = boundsKey(committedBounds);
+
   useEffect(() => {
     const controller = new AbortController();
     setFetchingDem(true);
@@ -498,6 +511,7 @@ export function App() {
           setPaddedGrid({
             grid,
             forBounds: committedBounds,
+            forBoundsKey: boundsKey(committedBounds),
             sampleRes: activeSampleRes,
           });
         }
@@ -518,16 +532,18 @@ export function App() {
     };
   }, [committedBounds, activeSampleRes, effectiveElevationPref, previewQuality]);
 
-  // Instant in-memory rotation resampling (< 4ms) so terrain & GPX rotate together in real time
+  // Instant in-memory rotation resampling (< 4ms) so terrain & GPX rotate together in real time.
+  // Returns null while paddedGrid is stale for a newly selected/loaded region so we never
+  // rebuild or clamp verticalExaggeration against the previous location's elevation range.
   const elevationGrid = useMemo(() => {
-    if (!paddedGrid) return null;
+    if (!paddedGrid || paddedGrid.forBoundsKey !== committedBoundsKey) return null;
     return resampleRotatedGrid(
       paddedGrid.grid,
       paddedGrid.forBounds,
       settings.rotationDeg,
       paddedGrid.sampleRes
     );
-  }, [paddedGrid, settings.rotationDeg]);
+  }, [paddedGrid, committedBoundsKey, settings.rotationDeg]);
 
   // 2. Rebuild watertight CNC solid mesh & 3D preview off-thread in Web Worker
   useEffect(() => {
@@ -589,6 +605,11 @@ export function App() {
         }
         prevGeoRef.current = built.previewGeometry;
         setSolidModel(built);
+        setSolidModelMeta({
+          boundsKey: committedBoundsKey,
+          orderId: activeOrderId,
+          quality: previewQuality,
+        });
       } catch (err) {
         if (!cancelled) {
           setDemError((err as Error).message || 'Failed to build 3D terrain');
@@ -602,7 +623,17 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [elevationGrid, tracks, settings, materialMode, appMode, previewQuality, healStrokes]);
+  }, [
+    elevationGrid,
+    tracks,
+    settings,
+    materialMode,
+    appMode,
+    previewQuality,
+    healStrokes,
+    committedBoundsKey,
+    activeOrderId,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -703,6 +734,10 @@ export function App() {
       pendingExportOrderId &&
       activeOrderId === pendingExportOrderId &&
       solidModel &&
+      solidModelMeta &&
+      solidModelMeta.orderId === pendingExportOrderId &&
+      solidModelMeta.boundsKey === committedBoundsKey &&
+      solidModelMeta.quality === 'full' &&
       !fetchingDem &&
       !buildingMesh &&
       !exportingStl
@@ -715,6 +750,8 @@ export function App() {
     pendingExportOrderId,
     activeOrderId,
     solidModel,
+    solidModelMeta,
+    committedBoundsKey,
     fetchingDem,
     buildingMesh,
     exportingStl,
@@ -754,10 +791,12 @@ export function App() {
         const fitted = fitBoundsToAspect(liveBounds, widthMm / depthMm);
         setLiveBounds(fitted);
         setCommittedBounds(fitted);
-        setPreviewQuality('fast');
+        if (!detailedViewOpen) {
+          setPreviewQuality('fast');
+        }
       }
     },
-    [settings.lockSquare, liveBounds]
+    [settings.lockSquare, liveBounds, detailedViewOpen]
   );
 
   const handleSaveDefault = useCallback(
@@ -1126,6 +1165,9 @@ export function App() {
     dirty.add('woodSpecies');
     dirty.add('materialMode');
     dirty.add('neutralPreview');
+    for (const k of Object.keys(FACTORY_MODEL_SETTINGS)) {
+      dirty.add(k);
+    }
     for (const k of Object.keys(order.settings)) {
       dirty.add(k);
     }
@@ -1137,6 +1179,7 @@ export function App() {
     setWoodSpecies(order.woodSpecies);
     setMaterialMode(order.woodSpecies);
     setSettings({
+      ...FACTORY_MODEL_SETTINGS,
       ...order.settings,
       outputSizeMm: od.widthMm,
       outputDepthMm: od.depthMm,
@@ -1171,14 +1214,32 @@ export function App() {
   const handleDownloadOrderStl = useCallback(
     (order: CustomerOrder) => {
       if (appMode !== 'shop') return;
-      if (activeOrderId === order.id && solidModel && !fetchingDem && !buildingMesh) {
+      if (
+        activeOrderId === order.id &&
+        solidModel &&
+        solidModelMeta &&
+        solidModelMeta.orderId === order.id &&
+        solidModelMeta.boundsKey === boundsKey(order.bounds) &&
+        solidModelMeta.quality === 'full' &&
+        !fetchingDem &&
+        !buildingMesh
+      ) {
         void handleDownloadStl();
         return;
       }
       handleLoadOrder(order);
       setPendingExportOrderId(order.id);
     },
-    [appMode, activeOrderId, solidModel, fetchingDem, buildingMesh, handleDownloadStl, handleLoadOrder]
+    [
+      appMode,
+      activeOrderId,
+      solidModel,
+      solidModelMeta,
+      fetchingDem,
+      buildingMesh,
+      handleDownloadStl,
+      handleLoadOrder,
+    ]
   );
 
   const handleOrderStatusChange = useCallback(

@@ -1,4 +1,5 @@
 import { computePrintDimsMm, getStockDimsMm } from '../defaults';
+import { projectGeoToLocalUV } from '../geoRotation';
 import type {
   DemHealStroke,
   ElevationGrid,
@@ -219,6 +220,7 @@ export function processTerrain(
   const waterMask = new Uint8Array(count);
   let minElevM = Number.POSITIVE_INFINITY;
   let maxElevM = Number.NEGATIVE_INFINITY;
+  let waterCount = 0;
 
   for (let i = 0; i < count; i++) {
     let e = elev[i];
@@ -226,6 +228,7 @@ export function processTerrain(
       e = settings.waterLevelM;
       elev[i] = e;
       waterMask[i] = 1;
+      waterCount++;
     }
     if (frameMask[i] < 0.5) {
       if (e < minElevM) minElevM = e;
@@ -240,27 +243,60 @@ export function processTerrain(
 
   const reliefM = Math.max(0, maxElevM - minElevM);
   const elevNorm = new Float32Array(count);
-  const waterDrop = settings.flattenWater ? Math.max(0, settings.waterDropMm) : 0;
+  const waterDrop = settings.flattenWater && waterCount > 0 ? Math.max(0, settings.waterDropMm) : 0;
 
-  // 4. Compute exact max possible vertical exaggeration for maxReliefMm cap
+  // 4. Compute exact max possible vertical exaggeration for maxReliefMm cap.
+  //    Only reserve GPX ridge height where visible GPX tracks actually sit on the terrain,
+  //    so valley/off-peak trails never prevent mountain peaks from using the full maxReliefMm.
   const maxReliefCap = Math.max(1, settings.maxReliefMm);
   const visibleTracks = tracks.filter((t) => t.visible);
-  const hasRaisedGpx = visibleTracks.length > 0 && settings.gpxDepthMm > 0;
-  const raisedAllowance =
-    (hasRaisedGpx ? Math.min(settings.gpxDepthMm, maxReliefCap * 0.35) : 0) +
-    (settings.contourLines ? Math.min(settings.contourHeightMm, maxReliefCap * 0.15) : 0);
-  const terrainBudgetMm = Math.max(0.5, maxReliefCap - raisedAllowance - waterDrop);
+  const hasRaisedGpx = visibleTracks.length > 0 && settings.gpxDepthMm > 0 && settings.gpxWidthMm > 0;
+  const contourAllowance = settings.contourLines
+    ? Math.min(settings.contourHeightMm, maxReliefCap * 0.15)
+    : 0;
+  const terrainBudgetMm = Math.max(0.5, maxReliefCap - contourAllowance - waterDrop);
+
+  let maxGpxRelM = 0;
+  if (hasRaisedGpx) {
+    const rotDeg = settings.rotationDeg ?? 0;
+    for (const track of visibleTracks) {
+      for (const seg of track.segments) {
+        for (const pt of seg) {
+          const { u, v } = projectGeoToLocalUV(pt.lat, pt.lon, bounds, rotDeg);
+          if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+          // Map inner-window UV to full grid UV (row 0 = north -> v = 1)
+          const px = innerMinX + u * innerW;
+          const py = innerMinY + v * innerD;
+          const gridU = Math.max(0, Math.min(1, px / printWidthMm));
+          const gridV = Math.max(0, Math.min(1, (printDepthMm - py) / printDepthMm));
+          const eAtPt = sampleBilinear(elev, cols, rows, gridU, gridV);
+          const relAtPt = Math.max(0, eAtPt - minElevM);
+          if (relAtPt > maxGpxRelM) maxGpxRelM = relAtPt;
+        }
+      }
+    }
+  }
 
   const reliefAt1xMm = reliefM * mmPerMeter;
-  const rawMaxExag = reliefAt1xMm > 1e-4 ? terrainBudgetMm / reliefAt1xMm : 100.0;
-  // Round down to nearest 0.01x so peaks fit smoothly inside maxReliefMm without flat-clipping
-  const maxPossibleExaggeration = Math.max(0.1, Math.floor(rawMaxExag * 100) / 100);
+  const rawMaxTerrainExag = reliefAt1xMm > 1e-4 ? terrainBudgetMm / reliefAt1xMm : 100.0;
+  let rawMaxExag = rawMaxTerrainExag;
+  if (hasRaisedGpx && maxGpxRelM > 1e-4) {
+    const gpxRidgeMm = Math.min(settings.gpxDepthMm, maxReliefCap * 0.5);
+    const gpxBudgetMm = Math.max(0.5, terrainBudgetMm - gpxRidgeMm);
+    const rawMaxGpxExag = gpxBudgetMm / (maxGpxRelM * mmPerMeter);
+    if (rawMaxGpxExag < rawMaxExag) {
+      rawMaxExag = rawMaxGpxExag;
+    }
+  }
+
+  // Keep 3 decimal places so steep peaks can reach full maxReliefMm without losing tenths of a mm to rounding
+  const maxPossibleExaggeration = Math.max(0.05, Math.round(rawMaxExag * 1000) / 1000);
 
   // Default vertical exaggeration: 1.5x unless that exceeds maxReliefMm, in which case use the maximum possible
   const recommendedExaggeration = Math.min(1.5, maxPossibleExaggeration);
 
   const effectiveExaggeration = Math.min(settings.verticalExaggeration, maxPossibleExaggeration);
-  const reliefCapped = settings.verticalExaggeration >= maxPossibleExaggeration - 1e-6;
+  const reliefCapped = settings.verticalExaggeration >= maxPossibleExaggeration - 1e-4;
 
   const heightsMm = new Float32Array(count);
   for (let i = 0; i < count; i++) {

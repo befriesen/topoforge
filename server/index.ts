@@ -155,7 +155,16 @@ app.post(
       const orderId = session.metadata?.orderId;
       if (orderId) {
         const details = session.customer_details;
-        const addr = details?.address;
+        const shippingDetails = (
+          session as unknown as {
+            collected_information?: { shipping_details?: { address?: Stripe.Address | null } };
+            shipping_details?: { address?: Stripe.Address | null };
+          }
+        );
+        const addr =
+          shippingDetails.collected_information?.shipping_details?.address ??
+          shippingDetails.shipping_details?.address ??
+          details?.address;
         const updated = updateOrder(orderId, {
           status: 'paid',
           stripeSessionId: session.id,
@@ -210,6 +219,28 @@ app.get('/api/etsy-config', (_req, res) => {
   });
 });
 
+function sanitizeHealStrokes(raw: unknown): unknown[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const cleaned = raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .slice(0, 500)
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' ? item.id.slice(0, 64) : `heal-${idx}`,
+      lat: Number(item.lat),
+      lon: Number(item.lon),
+      radiusMm: Number(item.radiusMm),
+    }))
+    .filter(
+      (s) =>
+        Number.isFinite(s.lat) &&
+        Number.isFinite(s.lon) &&
+        Number.isFinite(s.radiusMm) &&
+        s.radiusMm > 0 &&
+        s.radiusMm <= 50
+    );
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 app.post('/api/designs', rateLimit(20), (req, res) => {
   const body = req.body as Partial<StoredOrderRecord> & { honeypot?: string };
   if (body.honeypot && String(body.honeypot).trim() !== '') {
@@ -240,6 +271,7 @@ app.post('/api/designs', rateLimit(20), (req, res) => {
     bounds: body.bounds,
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    healStrokes: sanitizeHealStrokes(body.healStrokes),
     previewDataUrl:
       typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
         ? body.previewDataUrl.slice(0, 600_000)
@@ -297,6 +329,7 @@ app.post('/api/checkout', rateLimit(15), async (req, res) => {
     bounds: body.bounds,
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    healStrokes: sanitizeHealStrokes(body.healStrokes),
     previewDataUrl:
       typeof body.previewDataUrl === 'string' && body.previewDataUrl.startsWith('data:image/')
         ? body.previewDataUrl.slice(0, 600_000)
@@ -498,6 +531,7 @@ app.post('/api/admin/orders/import', requireAdmin, (req, res) => {
     bounds: body.bounds,
     settings: body.settings,
     tracks: Array.isArray(body.tracks) ? body.tracks : [],
+    healStrokes: sanitizeHealStrokes(body.healStrokes),
     previewDataUrl: body.previewDataUrl,
   };
   insertOrder(record);

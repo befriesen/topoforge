@@ -282,11 +282,18 @@ export function OrdersDrawer({
                           return `${d.widthMm}×${d.depthMm}mm`;
                         })()}{' '}
                         · {order.settings.shadowboxFrame ? 'Black Shadowbox' : 'Unframed'} ·{' '}
+                        {typeof order.settings.verticalExaggeration === 'number'
+                          ? `${order.settings.verticalExaggeration.toFixed(2)}×`
+                          : '1.50×'}{' '}
+                        ·{' '}
                         {order.tracks.length > 0
                           ? `${order.tracks.length} GPX (${
                               order.settings.gpxGrooveEnabled ? 'Paint groove' : 'Raised ridge'
                             })`
                           : 'No GPX'}
+                        {order.healStrokes && order.healStrokes.length > 0
+                          ? ` · ${order.healStrokes.length} heal${order.healStrokes.length === 1 ? '' : 's'}`
+                          : ''}
                       </div>
                       {order.engravingText && (
                         <div className="order-queue-note">

@@ -574,20 +574,26 @@ export function DetailedModelView({
                       stats
                         ? Math.min(
                             0.5,
-                            Math.max(0.1, Number((stats.maxPossibleExaggeration * 0.5).toFixed(2)))
+                            Math.max(0.05, Number((stats.maxPossibleExaggeration * 0.25).toFixed(3)))
                           )
                         : 0.5
                     }
                     max={stats ? stats.maxPossibleExaggeration : 10}
-                    step={stats && stats.maxPossibleExaggeration > 50 ? 0.1 : 0.01}
+                    step="any"
                     value={
                       stats
                         ? Math.min(settings.verticalExaggeration, stats.maxPossibleExaggeration)
                         : settings.verticalExaggeration
                     }
-                    onChange={(e) =>
-                      onSettingsChange({ verticalExaggeration: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const raw = Number(e.target.value);
+                      const maxExag = stats?.maxPossibleExaggeration;
+                      const nextVal =
+                        maxExag !== undefined && raw >= maxExag - (maxExag > 50 ? 0.05 : 0.005)
+                          ? maxExag
+                          : Number(raw.toFixed(maxExag && maxExag > 50 ? 1 : 2));
+                      onSettingsChange({ verticalExaggeration: nextVal });
+                    }}
                   />
                 </div>
               </div>
