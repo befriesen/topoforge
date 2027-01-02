@@ -1,6 +1,6 @@
 import earcut from 'earcut';
 import { projectGeoToLocalUV } from '../geoRotation';
-import type { GeoBounds, GpxTrack } from '../types';
+import type { GeoBounds, GpxTrack, MapMarker } from '../types';
 
 export interface RibbonSegmentMesh {
   trackIdx: number;
@@ -540,6 +540,119 @@ function smoothZProfile(zArr: Float32Array, passes: number): Float32Array {
   return src;
 }
 
+interface ExclusionCircle {
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+/**
+ * Splits a 2D polyline around circular marker exclusion zones so GPX tracks are cleanly
+ * interrupted where a brass ball socket, peg hole, or marker sits, with rounded/capped ends on both sides.
+ */
+function clipPolylineOutsideCircles(
+  initialPoly: Pt2[],
+  circles: ReadonlyArray<ExclusionCircle>
+): Pt2[][] {
+  let polys: Pt2[][] = [initialPoly];
+  if (circles.length === 0) return polys;
+
+  const pushPt = (arr: Pt2[], x: number, y: number) => {
+    const last = arr[arr.length - 1];
+    if (!last || Math.hypot(x - last.x, y - last.y) > 1e-4) {
+      arr.push({ x, y });
+    }
+  };
+
+  for (const circle of circles) {
+    const { cx, cy, r } = circle;
+    const rSq = r * r;
+    const nextPolys: Pt2[][] = [];
+
+    for (const poly of polys) {
+      if (poly.length < 2) continue;
+      let current: Pt2[] = [];
+
+      const flush = () => {
+        if (current.length >= 2) {
+          let totalLen = 0;
+          for (let k = 1; k < current.length; k++) {
+            totalLen += Math.hypot(current[k].x - current[k - 1].x, current[k].y - current[k - 1].y);
+          }
+          if (totalLen >= 0.25) nextPolys.push(current);
+        }
+        current = [];
+      };
+
+      for (let i = 0; i < poly.length - 1; i++) {
+        const a = poly[i];
+        const b = poly[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const fx = a.x - cx;
+        const fy = a.y - cy;
+        const A = dx * dx + dy * dy;
+        const C = fx * fx + fy * fy - rSq;
+
+        if (A < 1e-12) {
+          if (C >= 0) pushPt(current, a.x, a.y);
+          continue;
+        }
+
+        const B = 2 * (fx * dx + fy * dy);
+        const disc = B * B - 4 * A * C;
+
+        if (disc <= 0) {
+          if (C >= 0) {
+            pushPt(current, a.x, a.y);
+            pushPt(current, b.x, b.y);
+          } else {
+            flush();
+          }
+          continue;
+        }
+
+        const sqrtD = Math.sqrt(disc);
+        const t1 = (-B - sqrtD) / (2 * A);
+        const t2 = (-B + sqrtD) / (2 * A);
+
+        // Segment entirely outside the circle
+        if (t2 <= 0 || t1 >= 1) {
+          pushPt(current, a.x, a.y);
+          pushPt(current, b.x, b.y);
+          continue;
+        }
+
+        // Segment entirely inside the circle
+        if (t1 <= 0 && t2 >= 1) {
+          flush();
+          continue;
+        }
+
+        // First outside portion [0, t1]
+        if (t1 > 0) {
+          pushPt(current, a.x, a.y);
+          pushPt(current, a.x + dx * t1, a.y + dy * t1);
+          flush();
+        } else {
+          flush();
+        }
+
+        // Second outside portion [t2, 1]
+        if (t2 < 1) {
+          pushPt(current, a.x + dx * t2, a.y + dy * t2);
+          pushPt(current, b.x, b.y);
+        }
+      }
+      flush();
+    }
+    polys = nextPolys;
+    if (polys.length === 0) break;
+  }
+
+  return polys;
+}
+
 /**
  * Generates watertight, outward-winding 3D swept ridge shells with a gently rounded top
  * and concave bottom fillet along smoothed GPX tracks.
@@ -566,6 +679,7 @@ export function buildGpxRibbonMeshes(params: {
   grooveEnabled?: boolean;
   grooveWidthMm?: number;
   grooveDepthMm?: number;
+  markers?: MapMarker[];
 }): RibbonBuildResult {
   const {
     tracks,
@@ -589,6 +703,7 @@ export function buildGpxRibbonMeshes(params: {
     grooveEnabled = false,
     grooveWidthMm = 1.0,
     grooveDepthMm = 0.5,
+    markers = [],
   } = params;
 
   const segments: RibbonSegmentMesh[] = [];
@@ -621,6 +736,19 @@ export function buildGpxRibbonMeshes(params: {
   const hw = ridgeWidthMm * 0.5;
   const stepMm = Math.min(0.45, Math.max(0.24, ridgeWidthMm * 0.22));
   const zSmoothPasses = smoothing <= 0 ? 0 : Math.min(6, Math.max(1, Math.round(smoothing * 0.55)));
+
+  // Project placed markers into physical XY exclusion circles so the GPX trail interrupts cleanly around them
+  const markerExclusions: ExclusionCircle[] = [];
+  for (const m of markers) {
+    const { u, v } = projectGeoToLocalUV(m.lat, m.lon, bounds, rotationDeg);
+    if (u < -0.1 || u > 1.1 || v < -0.1 || v > 1.1) continue;
+    markerExclusions.push({
+      cx: innerMinX + u * innerW,
+      cy: innerMinY + v * innerD,
+      // Leave room for the marker's radius + the GPX rounded endcap (hw) + 0.35mm clean clearance
+      r: Math.max(0.75, m.diameterMm * 0.5) + hw + 0.35,
+    });
+  }
 
   // Inset clip box slightly so the ribbon fillet, rounded endcaps & skirt stay strictly inside stock, frame, and above label plaque
   const effectiveMinY = Math.max(innerMinY, plaqueMinY);
@@ -666,10 +794,18 @@ export function buildGpxRibbonMeshes(params: {
       );
 
       for (const poly of clippedPolylines) {
-        const spline = smoothAndResamplePolyline(poly, stepMm, smoothing);
-        if (spline.length < 2) continue;
+        const baseSpline = smoothAndResamplePolyline(poly, stepMm, smoothing);
+        if (baseSpline.length < 2) continue;
 
-        const n = spline.length;
+        const interruptedSplines =
+          markerExclusions.length > 0
+            ? clipPolylineOutsideCircles(baseSpline, markerExclusions)
+            : [baseSpline];
+
+        for (const spline of interruptedSplines) {
+          if (spline.length < 2) continue;
+
+          const n = spline.length;
         const totalRings = n + capRingCount * 2;
 
         const rawCenterZ = new Float32Array(n);
@@ -930,9 +1066,10 @@ export function buildGpxRibbonMeshes(params: {
           isCrown,
         });
 
-        trackHasGeometry = true;
-        totalVertices += vertCount;
-        totalTriangles += triCount;
+          trackHasGeometry = true;
+          totalVertices += vertCount;
+          totalTriangles += triCount;
+        }
       }
     }
 

@@ -847,7 +847,56 @@ export function MapPane({
     );
   }, [tracks]);
 
-  // Render draggable physical map markers on the MapLibre map
+  // Helper: if a screen point is within ~18px of a visible GPX track segment, snap cleanly onto the trail
+  const snapToGpxIfClose = (
+    map: maplibregl.Map,
+    rawLngLat: maplibregl.LngLat
+  ): { lat: number; lon: number } => {
+    const visibleTracks = tracksRef.current.filter((t) => t.visible);
+    if (visibleTracks.length === 0) {
+      return { lat: clampLat(rawLngLat.lat), lon: normalizeLon(rawLngLat.lng) };
+    }
+    const clickPt = map.project(rawLngLat);
+    const snapPxSq = 18 * 18;
+    let bestDistSq = snapPxSq;
+    let bestLat = rawLngLat.lat;
+    let bestLon = rawLngLat.lng;
+
+    for (const track of visibleTracks) {
+      for (const seg of track.segments) {
+        if (seg.length < 2) continue;
+        // Subsample dense tracks slightly for fast O(N) screen-space distance check
+        const stride = Math.max(1, Math.floor(seg.length / 600));
+        for (let i = 0; i < seg.length - 1; i += stride) {
+          const p0 = seg[i];
+          const p1 = seg[Math.min(seg.length - 1, i + stride)];
+          const s0 = map.project([p0.lon, p0.lat]);
+          const s1 = map.project([p1.lon, p1.lat]);
+          const dx = s1.x - s0.x;
+          const dy = s1.y - s0.y;
+          const lenSq = dx * dx + dy * dy;
+          const t =
+            lenSq > 1e-6
+              ? Math.max(0, Math.min(1, ((clickPt.x - s0.x) * dx + (clickPt.y - s0.y) * dy) / lenSq))
+              : 0;
+          const px = s0.x + t * dx;
+          const py = s0.y + t * dy;
+          const dSq = (clickPt.x - px) * (clickPt.x - px) + (clickPt.y - py) * (clickPt.y - py);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestLat = p0.lat + (p1.lat - p0.lat) * t;
+            bestLon = p0.lon + (p1.lon - p0.lon) * t;
+          }
+        }
+      }
+    }
+
+    return { lat: clampLat(bestLat), lon: normalizeLon(bestLon) };
+  };
+
+  // Render draggable physical map markers on the MapLibre map.
+  // IMPORTANT: Never overwrite the root element's className or animate its transform,
+  // because MapLibre positions markers via `.maplibregl-marker` + inline `style.transform`.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -890,29 +939,40 @@ export function MapPane({
         if (Math.abs(ll.lat - m.lat) > 1e-6 || Math.abs(ll.lng - m.lon) > 1e-6) {
           existingPin.setLngLat([m.lon, m.lat]);
         }
-        const el = existingPin.getElement();
-        el.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
-        el.innerHTML = `<span class="map-user-marker-glyph">${symbol}</span>`;
-        el.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
+        const inner = existingPin.getElement().firstElementChild as HTMLElement | null;
+        if (inner) {
+          inner.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
+          inner.textContent = symbol;
+          inner.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
+        }
       } else {
-        const el = document.createElement('div');
-        el.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
-        el.innerHTML = `<span class="map-user-marker-glyph">${symbol}</span>`;
-        el.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
-        el.addEventListener('click', (ev) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'map-user-marker-wrap';
+        const inner = document.createElement('div');
+        inner.className = `map-user-marker style-${m.style}${isSelected ? ' selected' : ''}`;
+        inner.textContent = symbol;
+        inner.title = m.label?.trim() || `Marker ${idx + 1} (drag to move)`;
+        wrap.appendChild(inner);
+
+        wrap.addEventListener('click', (ev) => {
           ev.stopPropagation();
           callbacksRef.current.onSelectMarker(m.id);
         });
 
-        const pin = new maplibregl.Marker({ element: el, draggable: true })
+        const pin = new maplibregl.Marker({
+          element: wrap,
+          anchor: 'center',
+          draggable: true,
+        })
           .setLngLat([m.lon, m.lat])
           .addTo(map);
         pin.on('dragstart', () => {
           callbacksRef.current.onSelectMarker(m.id);
         });
         pin.on('dragend', () => {
-          const pos = pin.getLngLat();
-          callbacksRef.current.onMoveMarker(m.id, clampLat(pos.lat), normalizeLon(pos.lng));
+          const snapped = snapToGpxIfClose(map, pin.getLngLat());
+          pin.setLngLat([snapped.lon, snapped.lat]);
+          callbacksRef.current.onMoveMarker(m.id, snapped.lat, snapped.lon);
         });
         existing.set(m.id, pin);
       }
@@ -942,10 +1002,8 @@ export function MapPane({
 
     const onMapClick = (e: maplibregl.MapMouseEvent) => {
       if (!placingMarkerRef.current) return;
-      callbacksRef.current.onPlaceMarkerAt(
-        clampLat(e.lngLat.lat),
-        normalizeLon(e.lngLat.lng)
-      );
+      const snapped = snapToGpxIfClose(map, e.lngLat);
+      callbacksRef.current.onPlaceMarkerAt(snapped.lat, snapped.lon);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

@@ -7,6 +7,7 @@ import type {
   LabelVectorPolygon,
   MapMarker,
   ModelSettings,
+  PreviewMarkerInlay,
   VectorLabelData,
 } from '../types';
 import { applyAutoDespike, applySpotHealStrokes } from './demRepair';
@@ -66,6 +67,8 @@ export interface ProcessedTerrain {
   markerMeshes: MarkerShellMesh[];
   /** Per-vertex mask for recessed map markers (0 = none, 1 = deboss/hole, 2 = brass ball socket) */
   markerMask: Uint8Array;
+  /** Preview-only 3D inlays (brass balls & pegs) seated in carved sockets/holes */
+  previewMarkerInlays: PreviewMarkerInlay[];
   /** Optional high-res bottom engraved label plaque stitched into the terrain */
   plaque: ProcessedPlaque | null;
   /** 0..1 intensity of integral raised perimeter frame */
@@ -459,6 +462,7 @@ export function processTerrain(
           grooveEnabled: Boolean(settings.gpxGrooveEnabled),
           grooveWidthMm: settings.gpxGrooveWidthMm ?? 1.0,
           grooveDepthMm: settings.gpxGrooveDepthMm ?? 0.5,
+          markers,
         })
       : { segments: [], gpxCoverageCount: 0, totalVertices: 0, totalTriangles: 0 };
 
@@ -492,7 +496,7 @@ export function processTerrain(
     frameMask,
     maxAllowedZ,
   };
-  const markerMask = applyMarkerCutoutsToTerrain(markerParams);
+  const { markerMask, previewInlays: previewMarkerInlays } = applyMarkerCutoutsToTerrain(markerParams);
   const markerMeshes = buildEmbossedMarkerMeshes(markerParams);
 
   // Final height & relief stats (including raised GPX ribbon peaks, embossed markers, and plaque)
@@ -550,6 +554,7 @@ export function processTerrain(
     ribbonMeshes: ribbonResult.segments,
     markerMeshes,
     markerMask,
+    previewMarkerInlays,
     plaque,
     frameMask,
     gpxCoverageCount: ribbonResult.gpxCoverageCount,

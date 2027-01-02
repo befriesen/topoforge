@@ -177,6 +177,23 @@ export interface ModelSettings {
   contourHeightMm: number;
 }
 
+export interface PreviewMarkerInlay {
+  id: string;
+  style: 'socket' | 'hole';
+  /** Centered physical X in mm (matches Preview3DPane meshGroup local X) */
+  xMm: number;
+  /** Centered physical Y in mm (matches Preview3DPane meshGroup local Y) */
+  yMm: number;
+  /** Terrain surface Z in mm at marker center */
+  surfaceZMm: number;
+  /** Pocket floor Z in mm */
+  floorZMm: number;
+  /** Physical radius in mm */
+  radiusMm: number;
+  /** Cutout depth in mm */
+  depthMm: number;
+}
+
 export interface MeshStats {
   printWidthMm: number;
   printDepthMm: number;
@@ -203,6 +220,8 @@ export interface MeshStats {
   gridCols: number;
   gridRows: number;
   gpxCoverageCount: number;
+  /** Preview-only 3D inlays (brass balls & colored pegs) seated in carved sockets/holes; never written to STL */
+  previewMarkerInlays?: PreviewMarkerInlay[];
 }
 
 export interface FamousPlace {

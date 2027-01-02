@@ -377,6 +377,7 @@ export function buildSolidMeshRaw(
     gridCols: cols,
     gridRows: rows,
     gpxCoverageCount: terrain.gpxCoverageCount,
+    previewMarkerInlays: terrain.previewMarkerInlays,
   };
 
   return {

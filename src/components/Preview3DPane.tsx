@@ -233,6 +233,7 @@ export function Preview3DPane({
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const wireMeshRef = useRef<THREE.Mesh | null>(null);
   const brushRingRef = useRef<THREE.Mesh | null>(null);
+  const markerInlaysGroupRef = useRef<THREE.Group | null>(null);
   const shadowboxRef = useRef<THREE.Group | null>(null);
   const buildPlateGroupRef = useRef<THREE.Group | null>(null);
   const shadowPlaneRef = useRef<THREE.Mesh | null>(null);
@@ -655,6 +656,73 @@ export function Preview3DPane({
       fitCameraToStats(stats, shadowboxFrame, false);
     }
   }, [shadowboxFrame, stats?.printWidthMm, stats?.printDepthMm, stats?.printHeightMm]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Preview-only 3D brass balls (for hemisphere sockets) and colored pegs (for peg holes).
+  // Exported CNC STLs always retain the clean empty wood socket/hole cutout for gluing.
+  useEffect(() => {
+    const group = meshGroupRef.current;
+    if (!group) return;
+
+    if (markerInlaysGroupRef.current) {
+      group.remove(markerInlaysGroupRef.current);
+      disposeGroup(markerInlaysGroupRef.current);
+      markerInlaysGroupRef.current = null;
+    }
+
+    const inlays = stats?.previewMarkerInlays;
+    if (!inlays || inlays.length === 0) return;
+
+    const inlaysGroup = new THREE.Group();
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: '#dfb354',
+      metalness: 0.82,
+      roughness: 0.24,
+      emissive: '#4a340a',
+      emissiveIntensity: 0.18,
+    });
+    const pegMat = new THREE.MeshStandardMaterial({
+      color: '#c84b31',
+      metalness: 0.06,
+      roughness: 0.42,
+    });
+
+    for (const inlay of inlays) {
+      if (inlay.style === 'socket') {
+        const ballGeo = new THREE.SphereGeometry(inlay.radiusMm, 28, 20);
+        const ball = new THREE.Mesh(ballGeo, brassMat.clone());
+        // Seat the brass sphere snugly at the bottom of the carved hemisphere socket
+        ball.position.set(inlay.xMm, inlay.yMm, inlay.floorZMm + inlay.radiusMm);
+        ball.castShadow = true;
+        ball.receiveShadow = true;
+        inlaysGroup.add(ball);
+      } else if (inlay.style === 'hole') {
+        const pegR = inlay.radiusMm * 0.94;
+        const protrudeMm = Math.min(1.8, Math.max(0.9, inlay.radiusMm * 0.75));
+        const totalH = Math.max(1.2, inlay.surfaceZMm - inlay.floorZMm + protrudeMm);
+        const pegGeo = new THREE.CylinderGeometry(pegR, pegR, totalH, 24);
+        // CylinderGeometry is Y-axis aligned; rotate into Z-up CNC space
+        pegGeo.rotateX(Math.PI / 2);
+        const peg = new THREE.Mesh(pegGeo, pegMat.clone());
+        peg.position.set(inlay.xMm, inlay.yMm, inlay.floorZMm + totalH * 0.5);
+        peg.castShadow = true;
+        peg.receiveShadow = true;
+        inlaysGroup.add(peg);
+      }
+    }
+
+    brassMat.dispose();
+    pegMat.dispose();
+    group.add(inlaysGroup);
+    markerInlaysGroupRef.current = inlaysGroup;
+
+    return () => {
+      if (markerInlaysGroupRef.current === inlaysGroup) {
+        group.remove(inlaysGroup);
+        disposeGroup(inlaysGroup);
+        markerInlaysGroupRef.current = null;
+      }
+    };
+  }, [stats?.previewMarkerInlays]);
 
   useEffect(() => {
     const group = meshGroupRef.current;

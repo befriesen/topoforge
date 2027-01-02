@@ -1,6 +1,12 @@
 import earcut from 'earcut';
 import { projectGeoToLocalUV } from '../geoRotation';
-import type { GeoBounds, MapMarker, MapMarkerShape, MapMarkerStyle } from '../types';
+import type {
+  GeoBounds,
+  MapMarker,
+  MapMarkerShape,
+  MapMarkerStyle,
+  PreviewMarkerInlay,
+} from '../types';
 
 export interface MarkerShellMesh {
   markerIdx: number;
@@ -213,7 +219,10 @@ export interface MarkerApplyParams {
  * directly into the terrain heightfield (guaranteed 100% watertight 2-manifold).
  * Returns a per-vertex mask (0 = normal, 1 = deboss/hole, 2 = brass ball socket) for preview shading.
  */
-export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): Uint8Array {
+export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): {
+  markerMask: Uint8Array;
+  previewInlays: PreviewMarkerInlay[];
+} {
   const {
     markers,
     bounds,
@@ -231,13 +240,16 @@ export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): Uint8Arr
   } = params;
 
   const markerMask = new Uint8Array(cols * rows);
-  if (markers.length === 0) return markerMask;
+  const previewInlays: PreviewMarkerInlay[] = [];
+  if (markers.length === 0) return { markerMask, previewInlays };
 
   const innerW = Math.max(10, innerMaxX - innerMinX);
   const innerD = Math.max(10, innerMaxY - innerMinY);
   const dxMm = cols > 1 ? printWidthMm / (cols - 1) : printWidthMm;
   const dyMm = rows > 1 ? printDepthMm / (rows - 1) : printDepthMm;
   const cellMm = Math.max(dxMm, dyMm);
+  const halfW = printWidthMm * 0.5;
+  const halfD = printDepthMm * 0.5;
 
   for (const marker of markers) {
     if (marker.style === 'emboss') continue;
@@ -262,6 +274,19 @@ export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): Uint8Arr
     const minFloorZ = 1.5; // Always preserve at least 1.5mm of solid wood beneath any hole/socket
 
     if (marker.style === 'socket') {
+      const floorZ = Math.max(minFloorZ, centerZ - depthMm);
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        previewInlays.push({
+          id: marker.id,
+          style: 'socket',
+          xMm: cx - halfW,
+          yMm: cy - halfD,
+          surfaceZMm: centerZ,
+          floorZMm: floorZ,
+          radiusMm,
+          depthMm,
+        });
+      }
       // Hemispherical bowl cutout for gluing a 3mm brass ball (seats cleanly even on sloped terrain)
       for (let r = rMin; r <= rMax; r++) {
         const py = printDepthMm - r * dyMm;
@@ -291,6 +316,19 @@ export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): Uint8Arr
       const innerR = Math.max(0.2, radiusMm - wallWidth * 0.5);
       const outerR = radiusMm + wallWidth * 0.5;
       const flatFloorZ = Math.max(minFloorZ, centerZ - depthMm);
+
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        previewInlays.push({
+          id: marker.id,
+          style: 'hole',
+          xMm: cx - halfW,
+          yMm: cy - halfD,
+          surfaceZMm: centerZ,
+          floorZMm: flatFloorZ,
+          radiusMm,
+          depthMm,
+        });
+      }
 
       for (let r = rMin; r <= rMax; r++) {
         const py = printDepthMm - r * dyMm;
@@ -353,7 +391,7 @@ export function applyMarkerCutoutsToTerrain(params: MarkerApplyParams): Uint8Arr
     }
   }
 
-  return markerMask;
+  return { markerMask, previewInlays };
 }
 
 /**

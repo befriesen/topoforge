@@ -2058,6 +2058,15 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
   background: #e7efe9;
 }
 
+.map-user-marker-wrap {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
 .map-user-marker {
   width: 26px;
   height: 26px;
@@ -2068,6 +2077,8 @@ input[type='range'].studio-slider::-webkit-slider-thumb:hover {
   border: 2px solid #ffffff;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
   cursor: grab;
+  font-size: 12px;
+  line-height: 1;
   transition: transform 0.12s ease, box-shadow 0.12s ease;
   user-select: none;
 }
